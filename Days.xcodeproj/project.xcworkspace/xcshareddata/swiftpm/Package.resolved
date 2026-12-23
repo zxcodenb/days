@@ -1,0 +1,15 @@
+{
+  "originHash" : "65248a43bc11557eb0a0899b1f7510b9af612ee6c1e23306fe8b1886f7c360d9",
+  "pins" : [
+    {
+      "identity" : "lunar-swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/6tail/lunar-swift.git",
+      "state" : {
+        "revision" : "a4b933469e141a747652a6a693c4a6fe3e7bb812",
+        "version" : "1.2.0"
+      }
+    }
+  ],
+  "version" : 3
+}
