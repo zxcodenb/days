@@ -11,6 +11,8 @@ struct DayCalendarInfo: Equatable {
     var solarTerm: String?
     var lunarShort: String?
     var lunarFull: String?
+    /// 法定节假日正日名称（如「元旦」「除夕」「春节」「清明」「劳动节」「端午节」「中秋节」「国庆节」）。
+    var festivalName: String?
     var holiday: DayHoliday?
 
     var badge: String? {
@@ -61,11 +63,13 @@ enum ChineseCalendar {
         }
 
         if (1900...2100).contains(year) {
-            let lunar = Solar.fromYmdHms(year: year, month: month, day: dayOfMonth).lunar
+            let solar = Solar.fromYmdHms(year: year, month: month, day: dayOfMonth)
+            let lunar = solar.lunar
             let jieQi = lunar.jieQi
             if !jieQi.isEmpty {
                 info.solarTerm = jieQi
             }
+            info.festivalName = legalFestivalName(solar: solar, lunar: lunar, solarTerm: info.solarTerm)
             let monthText = lunar.monthInChinese + "月"
             let dayText = lunar.dayInChinese
             info.lunarShort = dayText == "初一" ? monthText : dayText
@@ -74,6 +78,31 @@ enum ChineseCalendar {
 
         cache[key] = info
         return info
+    }
+
+    private static func legalFestivalName(solar: Solar, lunar: Lunar, solarTerm: String?) -> String? {
+        for name in lunar.festivals {
+            switch name {
+            case "除夕", "春节", "端午节", "中秋节":
+                return name
+            default:
+                break
+            }
+        }
+        for name in solar.festivals {
+            switch name {
+            case "元旦节":
+                return "元旦"
+            case "劳动节", "国庆节":
+                return name
+            default:
+                break
+            }
+        }
+        if solarTerm == "清明" {
+            return "清明"
+        }
+        return nil
     }
 
     private static func holidayName(_ raw: String) -> String {

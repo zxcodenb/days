@@ -145,6 +145,81 @@ func TestTaskOpensEditor(t *testing.T) {
 	}
 }
 
+func TestHolidayAndWorkdayBadgesPersistAcrossStates(t *testing.T) {
+	month := time.Date(2026, time.October, 1, 0, 0, 0, 0, time.Local)
+	selected := time.Date(2026, time.October, 5, 0, 0, 0, 0, time.Local)
+	itemOnHoliday := task{
+		ID:       "task-oct2",
+		Title:    "值班",
+		Date:     float64(time.Date(2026, time.October, 2, 10, 0, 0, 0, time.Local).Unix()),
+		Category: "work",
+	}
+	host := testHost(t, &appState{
+		Items:       []task{itemOnHoliday},
+		Month:       float64(month.Unix()),
+		SelectedDay: float64(selected.Unix()),
+		ShowLunar:   false, // 关闭农历时，法定节假日正日与休/班角标仍应保留
+		LunarByDay: map[string]string{
+			"2026-10-01": "廿一",
+			"2026-10-05": "廿五",
+			"2026-10-08": "廿八",
+			"2026-10-10": "九月",
+		},
+		HolidayByDay: map[string]string{
+			"2026-10-08": "寒露",
+		},
+		FestivalByDay: map[string]string{
+			"2026-10-01": "国庆节",
+		},
+		HolidayBadgeByDay: map[string]string{
+			"2026-10-01": "休",
+			"2026-10-02": "休",
+			"2026-10-05": "休",
+			"2026-10-10": "班",
+		},
+	})
+	app := nsgotest.Start(t, Root, nsgotest.Host(host))
+
+	// 1. 普通放假日：右上角「休」+ 底部法定节日名「国庆节」
+	if got := app.Find("id:badge-2026-10-01"); got == nil || got.Text != "休" {
+		t.Fatalf("2026-10-01 badge = %v, want 休", got)
+	}
+	if app.Find("text:国庆节") == nil {
+		t.Fatal("expected legal festival name 国庆节 to remain visible even when ShowLunar is false")
+	}
+
+	// 2. 有待办事项的放假日：方牌右上角仍保留「休」
+	if got := app.Find("id:badge-2026-10-02"); got == nil || got.Text != "休" {
+		t.Fatalf("2026-10-02 (with task) badge = %v, want 休", got)
+	}
+
+	// 3. 选中的放假日：选中态不遮挡「休」
+	if got := app.Find("id:badge-2026-10-05"); got == nil || got.Text != "休" {
+		t.Fatalf("2026-10-05 (selected) badge = %v, want 休", got)
+	}
+
+	// 4. 补班周六：右上角「班」
+	if got := app.Find("id:badge-2026-10-10"); got == nil || got.Text != "班" {
+		t.Fatalf("2026-10-10 workday badge = %v, want 班", got)
+	}
+
+	// 5. 关闭农历后普通节气与农历不显示
+	if len(app.Query("text:寒露")) != 0 {
+		t.Fatal("solar term 寒露 should be hidden when ShowLunar is false")
+	}
+
+	// 6. 选中日与补班日（带边框）列宽仍与普通日严格等宽
+	wNormal := app.Find("id:day-2026-10-08").Bounds().Size.Width
+	wSelected := app.Find("id:day-2026-10-05").Bounds().Size.Width
+	wWorkday := app.Find("id:day-2026-10-10").Bounds().Size.Width
+	if diff := wSelected - wNormal; diff > 1 || diff < -1 {
+		t.Fatalf("selected column width drifted: selected=%.1f normal=%.1f", wSelected, wNormal)
+	}
+	if diff := wWorkday - wNormal; diff > 1 || diff < -1 {
+		t.Fatalf("workday column width drifted: workday=%.1f normal=%.1f", wWorkday, wNormal)
+	}
+}
+
 func testHost(t *testing.T, state *appState) *core.Host {
 	t.Helper()
 	initial, err := json.Marshal(state)

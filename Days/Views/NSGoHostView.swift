@@ -126,6 +126,7 @@ struct NSGoHostView: UIViewRepresentable {
             case "show-lunar":
                 showLunar.wrappedValue = payload["value"] as? Bool ?? true
                 UserDefaults.standard.set(showLunar.wrappedValue, forKey: "days.showLunarOnGrid")
+                store.syncWidgetSnapshot(showLunar: showLunar.wrappedValue)
             default:
                 break
             }
@@ -169,6 +170,8 @@ enum CalendarSnapshot {
         let month = DayCalc.startOfMonth(displayedMonth)
         var lunar: [String: String] = [:]
         var holidays: [String: String] = [:]
+        var festivals: [String: String] = [:]
+        var holidayBadges: [String: String] = [:]
         var lunarDetail: [String: String] = [:]
 
         let months = [-1, 0, 1].compactMap { cal.date(byAdding: .month, value: $0, to: month) }
@@ -176,16 +179,13 @@ enum CalendarSnapshot {
             for day in DayCalc.gridDays(for: targetMonth) {
                 let parts = cal.dateComponents([.year, .month, .day], from: day)
                 let key = String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
-                if lunar[key] != nil || holidays[key] != nil { continue }
+                if lunar[key] != nil || holidays[key] != nil || festivals[key] != nil || holidayBadges[key] != nil { continue }
                 let info = ChineseCalendar.info(on: day)
                 if let value = info.lunarShort { lunar[key] = value }
                 if let detail = info.detailText { lunarDetail[key] = detail }
-                if let holiday = info.holiday {
-                    holidays[key] = holiday.name + (holiday.isWork ? "班" : "休")
-                }
-                if let term = info.solarTerm {
-                    holidays[key] = term
-                }
+                if let badge = info.badge { holidayBadges[key] = badge }
+                if let festival = info.festivalName { festivals[key] = festival }
+                if let term = info.solarTerm { holidays[key] = term }
             }
         }
 
@@ -214,6 +214,8 @@ enum CalendarSnapshot {
             "showLunar": showLunar,
             "lunarByDay": lunar,
             "holidayByDay": holidays,
+            "festivalByDay": festivals,
+            "holidayBadgeByDay": holidayBadges,
             "lunarDetailByDay": lunarDetail
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]),

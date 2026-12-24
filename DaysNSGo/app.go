@@ -780,7 +780,7 @@ func settingsScreen(cx *core.Scope, state *core.Signal[*appState], call func(map
 							Style: core.Style{FlexGrow: 1, Direction: core.Column, Gap: 1},
 							Children: []core.Node{
 								core.Text{Content: "显示农历与节气", Style: core.Style{FontSize: 15, FontWeight: core.FontWeightSemibold, Color: ink}},
-								core.Text{Content: "在日历空白日期下方展示农历、节气与节假日", Style: core.Style{FontSize: 12, Color: muted}},
+								core.Text{Content: "在日历日期下方展示农历与二十四节气", Style: core.Style{FontSize: 12, Color: muted}},
 							},
 						},
 						base.Switch{

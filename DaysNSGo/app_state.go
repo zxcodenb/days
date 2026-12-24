@@ -35,13 +35,15 @@ type daySummary struct {
 }
 
 type appState struct {
-	Items            []task            `json:"items"`
-	Month            float64           `json:"month"`
-	SelectedDay      float64           `json:"selectedDay"`
-	ShowLunar        bool              `json:"showLunar"`
-	LunarByDay       map[string]string `json:"lunarByDay"`
-	HolidayByDay     map[string]string `json:"holidayByDay"`
-	LunarDetailByDay map[string]string `json:"lunarDetailByDay"`
+	Items             []task            `json:"items"`
+	Month             float64           `json:"month"`
+	SelectedDay       float64           `json:"selectedDay"`
+	ShowLunar         bool              `json:"showLunar"`
+	LunarByDay        map[string]string `json:"lunarByDay"`
+	HolidayByDay      map[string]string `json:"holidayByDay"`
+	FestivalByDay     map[string]string `json:"festivalByDay"`
+	HolidayBadgeByDay map[string]string `json:"holidayBadgeByDay"`
+	LunarDetailByDay  map[string]string `json:"lunarDetailByDay"`
 }
 
 type editorState struct {
@@ -74,6 +76,12 @@ func parseState(value any) *appState {
 		if state.HolidayByDay == nil {
 			state.HolidayByDay = map[string]string{}
 		}
+		if state.FestivalByDay == nil {
+			state.FestivalByDay = map[string]string{}
+		}
+		if state.HolidayBadgeByDay == nil {
+			state.HolidayBadgeByDay = map[string]string{}
+		}
 		if state.LunarDetailByDay == nil {
 			state.LunarDetailByDay = map[string]string{}
 		}
@@ -85,10 +93,12 @@ func parseState(value any) *appState {
 	return &appState{
 		Month:             float64(start.Unix()),
 		SelectedDay:       float64(time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).Unix()),
-		ShowLunar:        true,
-		LunarByDay:       map[string]string{},
-		HolidayByDay:     map[string]string{},
-		LunarDetailByDay: map[string]string{},
+		ShowLunar:         true,
+		LunarByDay:        map[string]string{},
+		HolidayByDay:      map[string]string{},
+		FestivalByDay:     map[string]string{},
+		HolidayBadgeByDay: map[string]string{},
+		LunarDetailByDay:  map[string]string{},
 	}
 }
 

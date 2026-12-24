@@ -22,6 +22,7 @@ final class TodoStore {
         calendar = cal
         fileURL = Self.makeFileURL()
         load()
+        syncWidgetSnapshot()
         NotificationManager.shared.syncAll(items)
     }
 
@@ -118,10 +119,44 @@ final class TodoStore {
         if let data = try? encoder.encode(items) {
             try? data.write(to: fileURL, options: .atomic)
         }
+        syncWidgetSnapshot()
     }
 
+    func syncWidgetSnapshot(showLunar: Bool? = nil) {
+        let lunarEnabled = showLunar
+            ?? (UserDefaults.standard.object(forKey: "days.showLunarOnGrid") as? Bool ?? true)
         let now = Date()
+        let todayStart = DayCalc.startOfDay(now)
+
+        // 同步全部已有待办日期摘要，桌面小组件翻到任意月份都能直接渲染待办方牌
+        let grouped = Dictionary(grouping: items) { calendar.startOfDay(for: $0.date) }
+        var summaries: [String: WidgetDaySummary] = [:]
+        summaries.reserveCapacity(grouped.count)
+        for (day, dayItems) in grouped {
+            let sorted = dayItems.sorted(by: TodoItem.displaySort)
+            guard let first = sorted.first else { continue }
+            let doneCount = sorted.filter(\.isDone).count
+            summaries[WidgetSync.dayKey(for: day)] = WidgetDaySummary(
+                category: first.category.rawValue,
+                total: sorted.count,
+                done: doneCount
+            )
         }
 
+        let todayPreviews = self.items(on: todayStart).prefix(3).map { item in
+            WidgetTodoPreview(
+                id: item.id.uuidString,
+                title: item.title,
+                category: item.category.rawValue,
+                timeText: item.timeText,
+                done: item.isDone
+            )
+        }
+
+        WidgetSync.save(WidgetSnapshot(
+            showLunar: lunarEnabled,
+            daySummaries: summaries,
+            todayItems: todayPreviews
+        ))
     }
 }

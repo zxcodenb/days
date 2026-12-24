@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"math"
-	"strings"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/base"
@@ -627,12 +626,20 @@ func calendarDayCell(
 	onSelectDay func(day time.Time),
 ) core.Node {
 	dayValue := day
+	key := dayKey(day)
 	testID := ""
+	badgeTestID := ""
 	if primary {
-		testID = fmt.Sprintf("day-%s", day.Format("2006-01-02"))
+		testID = fmt.Sprintf("day-%s", key)
+		badgeTestID = fmt.Sprintf("badge-%s", key)
 	}
 
-	// 有待办事项的本月日期：立体微倾角图标方牌 + 右下角日期/完成胶囊（选中态胶囊反转为纯黑底白字）
+	holidayBadge := ""
+	if inside {
+		holidayBadge = state.HolidayBadgeByDay[key]
+	}
+
+	// 有待办事项的本月日期：立体微倾角图标方牌 + 右下角日期/完成胶囊 + 右上角休/班微标
 	if inside && hasItems {
 		topHex, bottomHex := categoryGradient(summary.PrimaryCategory)
 		tileOpacity := core.Alpha(1.0)
@@ -661,108 +668,127 @@ func calendarDayCell(
 			},
 		})
 
+		tileChildren := []core.Node{
+			// 立体彩色圆角图标方牌（带微倾角和柔和阴影）
+			core.View{
+				Style: core.Style{
+					Width:          core.Pt(32),
+					Height:         core.Pt(32),
+					CornerRadius:   9.5,
+					AlignItems:     core.AlignCenter,
+					JustifyContent: core.JustifyCenter,
+					Background:     core.RGB(bottomHex),
+					Opacity:        tileOpacity,
+					Transform:      core.Transform{Rotate: tileTilt(day.Day())},
+					Gradients: []core.Gradient{{
+						Kind:  core.GradientLinear,
+						Angle: 155,
+						Stops: []core.ColorStop{
+							{Color: core.RGB(topHex), At: core.Pct(0)},
+							{Color: core.RGB(bottomHex), At: core.Pct(100)},
+						},
+					}},
+					Shadows: []core.BoxShadow{
+						{Offset: core.Point{X: 0, Y: 3}, Blur: 7, Color: core.RGBA(bottomHex, 0.28)},
+					},
+				},
+				Children: []core.Node{
+					iconNode(categorySVG(summary.PrimaryCategory), 16, paper),
+				},
+			},
+			// 右下角悬浮小胶囊角标（展示日期数字；全部完成时附绿色对勾；选中态纯黑底白字）
+			core.View{
+				Style: core.Style{
+					Position:       core.Absolute,
+					Right:          core.Pt(1),
+					Bottom:         core.Pt(1),
+					Direction:      core.Row,
+					AlignItems:     core.AlignCenter,
+					JustifyContent: core.JustifyCenter,
+					Gap:            1.5,
+					MinWidth:       core.Pt(16),
+					Height:         core.Pt(14.5),
+					Padding:        core.Symmetric(0, 3.5),
+					Background:     badgeBg,
+					CornerRadius:   7.25,
+					BorderColor:    badgeBorder,
+					BorderWidth:    0.5,
+					Shadows: []core.BoxShadow{
+						{Offset: core.Point{X: 0, Y: 1.5}, Blur: 4, Color: core.RGBA(0x000000, 0.14)},
+					},
+				},
+				Children: badgeChildren,
+			},
+		}
+		if holidayBadge != "" {
+			tileChildren = append(tileChildren, holidayBadgeNode(holidayBadge, badgeTestID, true))
+		}
+
 		return core.View{
 			TestID:  testID,
 			OnPress: func(core.PressEvent) { onSelectDay(dayValue) },
 			Style: core.Style{
 				FlexGrow:       1,
 				FlexBasis:      core.Pt(0),
-				Height:         core.Pt(42),
+				Height:         core.Pt(46),
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
 				Position:       core.Relative,
 				Pressed:        &core.Style{Transform: core.Transform{Scale: 0.93}},
 			},
-			Children: []core.Node{
-				// 立体彩色圆角图标方牌（带微倾角和柔和阴影）
-				core.View{
-					Style: core.Style{
-						Width:          core.Pt(32),
-						Height:         core.Pt(32),
-						CornerRadius:   9.5,
-						AlignItems:     core.AlignCenter,
-						JustifyContent: core.JustifyCenter,
-						Background:     core.RGB(bottomHex),
-						Opacity:        tileOpacity,
-						Transform:      core.Transform{Rotate: tileTilt(day.Day())},
-						Gradients: []core.Gradient{{
-							Kind:  core.GradientLinear,
-							Angle: 155,
-							Stops: []core.ColorStop{
-								{Color: core.RGB(topHex), At: core.Pct(0)},
-								{Color: core.RGB(bottomHex), At: core.Pct(100)},
-							},
-						}},
-						Shadows: []core.BoxShadow{
-							{Offset: core.Point{X: 0, Y: 3}, Blur: 7, Color: core.RGBA(bottomHex, 0.28)},
-						},
-					},
-					Children: []core.Node{
-						iconNode(categorySVG(summary.PrimaryCategory), 16, paper),
-					},
-				},
-				// 右下角悬浮小胶囊角标（展示日期数字；全部完成时附绿色对勾；选中态纯黑底白字）
-				core.View{
-					Style: core.Style{
-						Position:       core.Absolute,
-						Right:          core.Pt(1),
-						Bottom:         core.Pt(0.5),
-						Direction:      core.Row,
-						AlignItems:     core.AlignCenter,
-						JustifyContent: core.JustifyCenter,
-						Gap:            1.5,
-						MinWidth:       core.Pt(16),
-						Height:         core.Pt(14.5),
-						Padding:        core.Symmetric(0, 3.5),
-						Background:     badgeBg,
-						CornerRadius:   7.25,
-						BorderColor:    badgeBorder,
-						BorderWidth:    0.5,
-						Shadows: []core.BoxShadow{
-							{Offset: core.Point{X: 0, Y: 1.5}, Blur: 4, Color: core.RGBA(0x000000, 0.14)},
-						},
-					},
-					Children: badgeChildren,
-				},
-			},
+			Children: tileChildren,
 		}
 	}
 
-	// 普通日期 / 今天 / 选中日期（无事项）
+	// 普通日期 / 今天 / 选中日期（无事项）：方案 A 右上角「休 / 班」微标 + 独立副文本槽
+	isWeekend := day.Weekday() == time.Saturday || day.Weekday() == time.Sunday
 	numColor := ink
 	numWeight := core.FontWeightMedium
-	var circleBG core.Color
-	var circleBorder core.Color
-	var circleBorderW core.Points
+	var cellBg core.Color
+	var cellBorder core.Color
+	var cellBorderW core.Points
+	hasCellDecor := false
 
 	if !inside {
 		numColor = core.RGB(0xc8cad0)
-	} else if isToday {
-		// 复刻视频 17 日：纯黑实心圆 + 清晰白字
-		circleBG = ink
-		numColor = paper
-		numWeight = core.FontWeightSemibold
-	} else if isSelected {
-		circleBG = core.RGB(0xeeeff3)
-		circleBorder = ink
-		circleBorderW = 1.4
-		numColor = ink
-		numWeight = core.FontWeightBold
+	} else {
+		if holidayBadge == "休" {
+			cellBg = core.RGBA(0x20b46c, 0.065)
+			hasCellDecor = true
+		} else if holidayBadge == "班" {
+			cellBg = core.RGBA(0xd93848, 0.045)
+			cellBorder = core.RGBA(0xd93848, 0.18)
+			cellBorderW = 0.6
+			numWeight = core.FontWeightSemibold
+			hasCellDecor = true
+		} else if isWeekend {
+			numColor = core.RGB(0x6c707a)
+		}
+
+		if isSelected && !isToday {
+			cellBg = core.RGB(0xf0f2f7)
+			cellBorder = ink
+			cellBorderW = 1.4
+			numColor = ink
+			numWeight = core.FontWeightBold
+			hasCellDecor = true
+		}
 	}
 
-	subText, subColor := cellSubLabel(state, day, inside)
-	showSub := inside && subText != "" && !isToday
+	subText, subColor, subBold := cellSubLabel(state, day, inside)
+	subWeight := core.FontWeightMedium
+	if subBold {
+		subWeight = core.FontWeightSemibold
+	}
 
-	var content core.Node
-	if isToday || isSelected {
-		content = core.View{
+	var dayNumberNode core.Node
+	if inside && isToday {
+		dayNumberNode = core.View{
 			Style: core.Style{
-				Width:          core.Pt(34),
-				Height:         core.Pt(34),
-				CornerRadius:   17,
-				Background:     circleBG,
-				BorderColor:    circleBorder,
-				BorderWidth:    circleBorderW,
+				Width:          core.Pt(26),
+				Height:         core.Pt(26),
+				CornerRadius:   13,
+				Background:     ink,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
 			},
@@ -770,47 +796,80 @@ func calendarDayCell(
 				core.Text{
 					Content: fmt.Sprint(day.Day()),
 					Style: core.Style{
-						FontSize:    15,
-						FontWeight:  numWeight,
-						Color:       numColor,
+						FontSize:    14,
+						FontWeight:  core.FontWeightSemibold,
+						Color:       paper,
 						FontVariant: core.FontTabularNums,
 					},
 				},
 			},
 		}
 	} else {
-		children := []core.Node{
-			core.Text{
-				Content: fmt.Sprint(day.Day()),
-				Style: core.Style{
-					FontSize:    15,
-					FontWeight:  numWeight,
-					Color:       numColor,
-					FontVariant: core.FontTabularNums,
-				},
-			},
-		}
-		if showSub {
-			children = append(children, core.Text{
-				Content:  subText,
-				MaxLines: 1,
-				Style: core.Style{
-					FontSize:   8.5,
-					FontWeight: core.FontWeightMedium,
-					Color:      subColor,
-					TextAlign:  core.TextAlignCenter,
-				},
-			})
-		}
-		content = core.View{
+		dayNumberNode = core.Text{
+			Content: fmt.Sprint(day.Day()),
 			Style: core.Style{
-				Direction:      core.Column,
-				AlignItems:     core.AlignCenter,
-				JustifyContent: core.JustifyCenter,
-				Gap:            1,
+				FontSize:    15,
+				FontWeight:  numWeight,
+				Color:       numColor,
+				FontVariant: core.FontTabularNums,
 			},
-			Children: children,
 		}
+	}
+
+	bodyChildren := []core.Node{dayNumberNode}
+	if inside && subText != "" {
+		bodyChildren = append(bodyChildren, core.Text{
+			Content:  subText,
+			MaxLines: 1,
+			Style: core.Style{
+				FontSize:   8.5,
+				FontWeight: subWeight,
+				Color:      subColor,
+				TextAlign:  core.TextAlignCenter,
+			},
+		})
+	} else if inside && isToday {
+		bodyChildren = append(bodyChildren, core.Text{
+			Content:  "今天",
+			MaxLines: 1,
+			Style: core.Style{
+				FontSize:   8.5,
+				FontWeight: core.FontWeightSemibold,
+				Color:      ink,
+				TextAlign:  core.TextAlignCenter,
+			},
+		})
+	}
+
+	cellChildren := make([]core.Node, 0, 3)
+	// 底色与描边放进绝对定位装饰层，避免 BorderWidth 参与 Flex 列宽计算导致 7 列不等宽
+	if hasCellDecor {
+		cellChildren = append(cellChildren, core.View{
+			Style: core.Style{
+				Position:      core.Absolute,
+				Top:           core.Pt(0),
+				Right:         core.Pt(0),
+				Bottom:        core.Pt(0),
+				Left:          core.Pt(0),
+				CornerRadius:  9,
+				Background:    cellBg,
+				BorderColor:   cellBorder,
+				BorderWidth:   cellBorderW,
+				PointerEvents: core.PointerEventsNone,
+			},
+		})
+	}
+	cellChildren = append(cellChildren, core.View{
+		Style: core.Style{
+			Direction:      core.Column,
+			AlignItems:     core.AlignCenter,
+			JustifyContent: core.JustifyCenter,
+			Gap:            1,
+		},
+		Children: bodyChildren,
+	})
+	if holidayBadge != "" {
+		cellChildren = append(cellChildren, holidayBadgeNode(holidayBadge, badgeTestID, isToday))
 	}
 
 	return core.View{
@@ -819,33 +878,97 @@ func calendarDayCell(
 		Style: core.Style{
 			FlexGrow:       1,
 			FlexBasis:      core.Pt(0),
-			Height:         core.Pt(42),
+			Height:         core.Pt(46),
+			CornerRadius:   9,
 			AlignItems:     core.AlignCenter,
 			JustifyContent: core.JustifyCenter,
+			Position:       core.Relative,
 			Pressed:        &core.Style{Transform: core.Transform{Scale: 0.92}},
 		},
-		Children: []core.Node{content},
+		Children: cellChildren,
 	}
 }
 
-func cellSubLabel(state *appState, day time.Time, inside bool) (string, core.Color) {
-	if !inside || !state.ShowLunar {
-		return "", mutedLight
+// holidayBadgeNode 渲染方案 A 右上角「休 / 班」圆角微标。
+// floating 为 true 时（叠放在待办方牌或今日实心圆角上）使用不透明底色与纸白描边防止透色。
+func holidayBadgeNode(badge, testID string, floating bool) core.Node {
+	bg := core.RGBA(0x20b46c, 0.16)
+	fg := doneGreen
+	if badge == "班" {
+		bg = core.RGBA(0xd93848, 0.14)
+		fg = dangerRed
+	}
+	var border core.Color
+	var borderW core.Points
+	var shadows []core.BoxShadow
+	size := core.Pt(13.5)
+	radius := core.Points(4)
+	offset := core.Pt(1.5)
+	if floating {
+		if badge == "班" {
+			bg = core.RGB(0xfdecee)
+		} else {
+			bg = core.RGB(0xe9f8f0)
+		}
+		border = paper
+		borderW = 1
+		size = core.Pt(14)
+		radius = 4.5
+		offset = core.Pt(1)
+		shadows = []core.BoxShadow{
+			{Offset: core.Point{X: 0, Y: 1}, Blur: 3, Color: core.RGBA(0x000000, 0.12)},
+		}
+	}
+	return core.View{
+		Style: core.Style{
+			Position:       core.Absolute,
+			Top:            offset,
+			Right:          offset,
+			ZIndex:         2,
+			Width:          size,
+			Height:         size,
+			CornerRadius:   radius,
+			Background:     bg,
+			BorderColor:    border,
+			BorderWidth:    borderW,
+			AlignItems:     core.AlignCenter,
+			JustifyContent: core.JustifyCenter,
+			PointerEvents:  core.PointerEventsNone,
+			Shadows:        shadows,
+		},
+		Children: []core.Node{
+			core.Text{
+				TestID:  testID,
+				Content: badge,
+				Style: core.Style{
+					FontSize:   8.5,
+					FontWeight: core.FontWeightBold,
+					Color:      fg,
+					TextAlign:  core.TextAlignCenter,
+				},
+			},
+		},
+	}
+}
+
+func cellSubLabel(state *appState, day time.Time, inside bool) (string, core.Color, bool) {
+	if !inside {
+		return "", mutedLight, false
 	}
 	key := dayKey(day)
-	if holiday := state.HolidayByDay[key]; holiday != "" {
-		if strings.HasSuffix(holiday, "班") {
-			return holiday, core.RGB(0xd97706)
-		}
-		if strings.HasSuffix(holiday, "休") {
-			return holiday, doneGreen
-		}
-		return holiday, accent
+	if festival := state.FestivalByDay[key]; festival != "" {
+		return festival, doneGreen, true
+	}
+	if !state.ShowLunar {
+		return "", mutedLight, false
+	}
+	if term := state.HolidayByDay[key]; term != "" {
+		return term, accent, false
 	}
 	if lunar := state.LunarByDay[key]; lunar != "" {
-		return lunar, mutedLight
+		return lunar, mutedLight, false
 	}
-	return "", mutedLight
+	return "", mutedLight, false
 }
 
 func clampFloat(v, lo, hi float64) float64 {
