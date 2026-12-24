@@ -32,8 +32,25 @@ enum DayCalc {
         return (weekday - c.firstWeekday + 7) % 7
     }
 
+    /// 月历网格的完整日期（周一开头，包含上月末与下月初的补齐日期）。
+    /// 默认按当月实际覆盖周数生成（4~6 行），避免多出整行纯下月日期。
+    static func gridDays(for month: Date, fixedSixRows: Bool = false) -> [Date] {
+        let c = calendar
+        let first = startOfMonth(month)
+        let leading = leadingEmptyDays(month)
+        let daysCount = c.range(of: .day, in: .month, for: first)?.count ?? 30
+        let rows = fixedSixRows ? 6 : max(4, (leading + daysCount + 6) / 7)
+        let total = rows * 7
+        guard let gridStart = c.date(byAdding: .day, value: -leading, to: first) else { return [] }
+        return (0..<total).compactMap { c.date(byAdding: .day, value: $0, to: gridStart) }
+    }
+
     static func monthTitle(_ date: Date) -> String {
         DayFormatters.monthTitle.string(from: date)
+    }
+
+    static func yearNumber(_ date: Date) -> Int {
+        calendar.component(.year, from: date)
     }
 
     static func dayTitle(_ date: Date) -> String {

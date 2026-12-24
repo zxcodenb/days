@@ -1,6 +1,14 @@
 import Foundation
 import Observation
 
+struct DaySummary: Equatable {
+    let primaryCategory: TodoCategory
+    let totalCount: Int
+    let doneCount: Int
+
+    var isAllDone: Bool { totalCount > 0 && doneCount == totalCount }
+}
+
 @Observable
 final class TodoStore {
     private(set) var items: [TodoItem] = []
@@ -31,16 +39,20 @@ final class TodoStore {
         items.filter { calendar.isDate($0.date, equalTo: date, toGranularity: .month) }
     }
 
-    /// 每个有事项的日期对应的分类集合（用于日历格子上的圆点）。
-    func markedDays(inMonthOf date: Date) -> [Date: [TodoCategory]] {
-        var result: [Date: [TodoCategory]] = [:]
-        for item in items(inMonthOf: date) {
-            let day = calendar.startOfDay(for: item.date)
-            var categories = result[day] ?? []
-            if !categories.contains(item.category) {
-                categories.append(item.category)
-            }
-            result[day] = categories
+    /// 每个有事项的日期的汇总信息（主分类优先取未完成事项，用于日历格子图标与完成角标）。
+    func daySummaries(inMonthOf date: Date) -> [Date: DaySummary] {
+        let grouped = Dictionary(grouping: items(inMonthOf: date)) { calendar.startOfDay(for: $0.date) }
+        var result: [Date: DaySummary] = [:]
+        result.reserveCapacity(grouped.count)
+        for (day, dayItems) in grouped {
+            let sorted = dayItems.sorted(by: TodoItem.displaySort)
+            guard let first = sorted.first else { continue }
+            let doneCount = sorted.filter(\.isDone).count
+            result[day] = DaySummary(
+                primaryCategory: first.category,
+                totalCount: sorted.count,
+                doneCount: doneCount
+            )
         }
         return result
     }

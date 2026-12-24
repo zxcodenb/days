@@ -1,41 +1,30 @@
 # Days
 
-SwiftUI 待办日历 app（iOS 26+），月历格子 + 当天待办列表的玻璃拟态风格。
+待办日历 iOS app（iOS 26+）。主界面由 NSGo 渲染为 UIKit 原生视图；WidgetKit 小组件继续使用 SwiftUI。
 
 ## 功能
 
-- 月历网格（周一开头）：有事项的日期高亮并显示分类圆点，点击日期切换下方待办；左右滑动网格切换上/下月
-- 当天待办卡片：新建 / 编辑 / 删除 / 勾选完成，长按可快捷完成或删除
-- 待办字段：标题、日期时间、分类（工作/生活/学习/运动/健康/其他）、备注、本地通知提醒
-- 「年」按钮或月份标题：年份切换 + 12 个月快速跳转 + 回到今天
-- 底部悬浮栏：日历 / 清单 / 设置三个页面 + 新建按钮
-- 清单页（卡片式）：叠放主卡片展示待办，可左右滑动切换上一条/下一条（拖动与切换带轻微震动反馈），7 天刻度尺切换日期，奶油面板含月度统计、已完成/待完成分栏条、今天/接下来双色统计卡，下方按日期分组列出全部待办
-- 设置页：开关「在格子上显示农历」，关闭后格子只保留节气与节假日信息，选择持久化到 UserDefaults
-- 数据以 JSON 持久化到 Application Support/Days/items.json；首次启动写入当前月份的演示数据
-- 日历格子显示农历日、二十四节气、法定节假日与调休（「休」/「班」徽标），当天标题显示农历与节假日/节气
+- 月历按周一开头；上滑/下滑翻到下/上个月，台历纸页带透视翻转和回弹；也可点月份箭头或年月按钮跳转
+- 日期格显示待办分类标记、农历、二十四节气、法定节假日与调休；设置中可关闭农历显示
+- 清单按日期分组，使用 NSGo 虚拟列表；可切换完成状态、打开编辑并返回日历定位到该日期
+- 新建、编辑和删除待办；标题、日期时间、分类、备注、本地通知提醒
+- 日历 / 清单 / 设置三个页面与新建入口
+- TodoStore 保持现有 JSON 数据格式，保存至 `Application Support/Days/items.json`；首次启动无数据时写入当前月份演示数据
 
 ## 日历数据来源
 
-- 农历、二十四节气：SPM 依赖 [6tail/lunar-swift](https://github.com/6tail/lunar-swift)（MIT），离线计算，无需更新数据
-- 法定节假日/调休：`Days/Resources/chinese-days.json`，来自 [vsme/chinese-days](https://github.com/vsme/chinese-days)（MIT）
-  - 每年国务院公布新一年安排后更新数据文件：替换为最新 [chinese-days.json](https://cdn.jsdelivr.net/npm/chinese-days/dist/chinese-days.json)，重新构建即可
+- 农历、二十四节气：SPM 依赖 [6tail/lunar-swift](https://github.com/6tail/lunar-swift)（MIT），离线计算
+- 法定节假日/调休：`Shared/chinese-days.json`，来自 [vsme/chinese-days](https://github.com/vsme/chinese-days)（MIT）
 
-## 运行
+## 构建与运行
 
-1. 用 Xcode 打开 `Days.xcodeproj`
-2. 选择 `Days` scheme 与模拟器/真机运行
-3. 真机运行需在 target 的 Signing & Capabilities 里选择自己的 Team
+1. 安装 Go 1.27.5 或更新版本，并安装 Xcode（iOS target 26.0）。
+2. 用 Xcode 打开 `Days.xcodeproj`，选择 `Days` scheme 与模拟器或已配对的 iPhone。
+3. 构建时 Xcode 会通过 `DaysNSGo/build-embed.sh` 从锁定的 Go module 版本构建 iOS / iOS Simulator XCFramework；无需手工复制生成产物。
+4. 真机运行使用项目现有 Apple Development Team 签名配置。
 
-无第三方依赖。提醒使用系统本地通知，首次开启开关时会请求通知权限。
+NSGo 的 Go 依赖由 `DaysNSGo/go.mod` 和 `DaysNSGo/go.sum` 管理。NSGo 负责 UI、交互和清单虚拟化；Swift 宿主保留 TodoStore、通知授权/排程、农历节气桥接及应用生命周期。
 
 ## 小组件（WidgetKit）
 
-`DaysWidget` 扩展（嵌入主 app）提供 5 种组件，数据与主 app 离线同源（lunar-swift + chinese-days.json），不依赖待办数据（免费签名可用）：
-
-- 桌面小尺寸：当月月历（今日蓝底高亮，节气蓝点、节假日橙点）
-- 桌面中尺寸：左月历 + 右今日（日期、星期、农历、节气/节假日徽标）
-- 锁屏矩形（accessoryRectangular）：日期 + 农历/节气/节假日
-- 锁屏行内（accessoryInline）：一行日期 + 农历/节气/节假日
-- 锁屏圆形（accessoryCircular）：日期数字 + 节气/节假日/星期
-
-共享代码在 `Shared/`（DayCalc、ChineseCalendar、DayFormatters、WidgetViews），同时编入 app 与 widget target。
+`DaysWidget` 扩展继续使用 SwiftUI，包含桌面小尺寸、桌面中尺寸、锁屏圆形、锁屏矩形与锁屏行内组件。小组件复用 `Shared/` 中的 DayCalc、ChineseCalendar、DayFormatters 和 WidgetViews。
