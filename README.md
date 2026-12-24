@@ -9,7 +9,7 @@
 - 清单按日期分组，使用 NSGo 虚拟列表；可切换完成状态、打开编辑并返回日历定位到该日期
 - 新建、编辑和删除待办；标题、日期时间、分类、备注、本地通知提醒
 - 日历 / 清单 / 设置三个页面与新建入口
-- TodoStore 保持现有 JSON 数据格式，保存至 `Application Support/Days/items.json`；首次启动无数据时写入当前月份演示数据
+- TodoStore 保持现有 JSON 数据格式，保存至 `Application Support/Days/items.json`；首次启动为空清单
 
 ## 日历数据来源
 

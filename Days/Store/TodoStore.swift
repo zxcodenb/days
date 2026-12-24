@@ -15,7 +15,6 @@ final class TodoStore {
 
     private let calendar: Calendar
     private let fileURL: URL?
-    private let seedKey = "days.didSeed.v1"
 
     init() {
         var cal = Calendar.current
@@ -23,7 +22,6 @@ final class TodoStore {
         calendar = cal
         fileURL = Self.makeFileURL()
         load()
-        seedIfNeeded()
         NotificationManager.shared.syncAll(items)
     }
 
@@ -122,32 +120,8 @@ final class TodoStore {
         }
     }
 
-    /// 首次启动写入几条演示数据，分布在当前月份。
-    private func seedIfNeeded() {
-        guard !UserDefaults.standard.bool(forKey: seedKey), items.isEmpty else { return }
-        UserDefaults.standard.set(true, forKey: seedKey)
-
         let now = Date()
-        let monthComps = calendar.dateComponents([.year, .month], from: now)
-        func day(_ d: Int, _ h: Int, _ m: Int) -> Date {
-            var comps = monthComps
-            comps.day = d
-            comps.hour = h
-            comps.minute = m
-            comps.second = 0
-            return calendar.date(from: comps) ?? now
         }
 
-        let today = min(max(calendar.component(.day, from: now), 3), 24)
-        items = [
-            TodoItem(title: "晨会同步进度", note: "确认本周排期", date: day(today, 9, 30), category: .work, hasReminder: true),
-            TodoItem(title: "项目方案评审", note: "带上原型和预算表", date: day(today, 14, 0), category: .work, hasReminder: true),
-            TodoItem(title: "健身 45 分钟", date: day(today, 19, 30), category: .sport, isDone: true),
-            TodoItem(title: "交水电费", note: "记得先看账单", date: day(min(today + 1, 28), 10, 0), category: .life, hasReminder: true),
-            TodoItem(title: "牙医复诊", date: day(min(today + 4, 28), 15, 0), category: .health, hasReminder: true),
-            TodoItem(title: "阅读 30 分钟", date: day(min(today + 6, 28), 21, 0), category: .study),
-            TodoItem(title: "朋友聚餐", date: day(min(today + 9, 28), 18, 30), category: .other)
-        ]
-        save()
     }
 }

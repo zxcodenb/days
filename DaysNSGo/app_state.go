@@ -82,39 +82,14 @@ func parseState(value any) *appState {
 
 	now := time.Now()
 	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
-	day := now.Day()
-	if day < 4 {
-		day = 4
-	}
-	if day > 24 {
-		day = 24
-	}
-	at := func(d, h, m int) float64 {
-		return float64(time.Date(now.Year(), now.Month(), d, h, m, 0, 0, now.Location()).Unix())
-	}
 	return &appState{
-		Items: []task{
-			{ID: "sample-1", Title: "整理季度目标", Note: "同步里程碑", Date: at(2, 10, 0), Category: "work", Done: true},
-			{ID: "sample-2", Title: "晨跑 5 公里", Date: at(6, 7, 30), Category: "sport", Done: true},
-			{ID: "sample-3", Title: "晨会同步进度", Note: "确认本周排期", Date: at(day, 9, 30), Category: "work", Reminder: true},
-			{ID: "sample-4", Title: "交水电费", Date: at(minInt(day+1, 28), 10, 0), Category: "life", Reminder: true},
-			{ID: "sample-5", Title: "牙医复诊", Date: at(minInt(day+4, 28), 15, 0), Category: "health", Reminder: true},
-			{ID: "sample-6", Title: "阅读 30 分钟", Date: at(minInt(day+6, 28), 21, 0), Category: "study"},
-		},
-		Month:            float64(start.Unix()),
-		SelectedDay:      float64(time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).Unix()),
+		Month:             float64(start.Unix()),
+		SelectedDay:       float64(time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).Unix()),
 		ShowLunar:        true,
 		LunarByDay:       map[string]string{},
 		HolidayByDay:     map[string]string{},
 		LunarDetailByDay: map[string]string{},
 	}
-}
-
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }
 
 func listEntries(items []task) []listEntry {
