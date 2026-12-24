@@ -19,15 +19,14 @@ func TestMonthNavigationUsesHostState(t *testing.T) {
 		t.Fatalf("initial month title = %q", got)
 	}
 
-	app.Press("role:button ›")
-	app.Settle()
+	app.Pan("id:calendar-card", core.Point{Y: -120})
+	app.Advance(time.Second)
 	if got := app.Find("id:month-title").Text; got != "1月 2027" {
 		t.Fatalf("after next month title = %q, want 1月 2027", got)
 	}
 
+	app.Pan("id:calendar-card", core.Point{Y: 120})
 	app.Advance(time.Second)
-	app.Press("role:button ‹")
-	app.Settle()
 	if got := app.Find("id:month-title").Text; got != "12月 2026" {
 		t.Fatalf("after prev month title = %q, want 12月 2026", got)
 	}

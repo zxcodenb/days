@@ -274,9 +274,7 @@ func calendarCard(
 				baseIsPrimary := hasFlip && dir > 0 && !leaving.IsZero()
 				topIsPrimary := !baseIsPrimary
 
-				activeSheet := calendarPaperFace(state, topMonth, selected, topIsPrimary, func(delta int) {
-					onShiftMonth(delta, map[bool]float64{true: 0, false: 1}[delta > 0])
-				}, onSelectDay, onOpenPicker)
+				activeSheet := calendarPaperFace(state, topMonth, selected, topIsPrimary, onSelectDay, onOpenPicker)
 
 				var pages []core.Node
 				if hasFlip {
@@ -284,9 +282,7 @@ func calendarCard(
 					pages = append(pages, core.View{
 						Style: core.Style{Width: core.Pct(100)},
 						Children: []core.Node{
-							calendarPaperFace(state, baseMonth, selected, baseIsPrimary, func(delta int) {
-								onShiftMonth(delta, map[bool]float64{true: 0, false: 1}[delta > 0])
-							}, onSelectDay, onOpenPicker),
+							calendarPaperFace(state, baseMonth, selected, baseIsPrimary, onSelectDay, onOpenPicker),
 							// 顶部掀页投射到下层纸面的动态柔和阴影
 							core.View{
 								Style: core.Style{
@@ -466,7 +462,6 @@ func calendarPaperFace(
 	state *appState,
 	month, selected time.Time,
 	primary bool,
-	onShiftMonth func(delta int),
 	onSelectDay func(day time.Time),
 	onOpenPicker func(),
 ) core.Node {
@@ -541,7 +536,7 @@ func calendarPaperFace(
 			},
 		},
 		Children: []core.Node{
-			// 卡片内月份页眉：左「12月 2026」（点按可跳转年月），右「‹ ›」带圆形按压反馈
+			// 卡片内月份页眉：左「12月 2026」（点按可跳转年月）
 			core.View{
 				Style: core.Style{
 					Direction:  core.Row,
@@ -585,13 +580,6 @@ func calendarPaperFace(
 							},
 						},
 					},
-					core.View{
-						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 4},
-						Children: []core.Node{
-							monthChevronControl("‹", svgChevronLeft, primary, func() { onShiftMonth(-1) }),
-							monthChevronControl("›", svgChevronRight, primary, func() { onShiftMonth(1) }),
-						},
-					},
 				},
 			},
 			// 星期表头
@@ -606,24 +594,6 @@ func calendarPaperFace(
 			},
 		},
 	}
-}
-
-func monthChevronControl(labelText string, svg *core.SVG, interactive bool, onPress func()) core.Node {
-	if !interactive {
-		return core.View{
-			Style: core.Style{
-				Width:          core.Pt(32),
-				Height:         core.Pt(32),
-				CornerRadius:   16,
-				AlignItems:     core.AlignCenter,
-				JustifyContent: core.JustifyCenter,
-			},
-			Children: []core.Node{
-				iconNode(svg, 17, core.RGB(0x6c6f78)),
-			},
-		}
-	}
-	return monthChevronButton(labelText, svg, onPress)
 }
 
 func monthChevronButton(labelText string, svg *core.SVG, onPress func()) core.Node {
