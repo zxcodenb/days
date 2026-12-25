@@ -155,10 +155,11 @@ func TestHolidayAndWorkdayBadgesPersistAcrossStates(t *testing.T) {
 		Category: "work",
 	}
 	host := testHost(t, &appState{
-		Items:       []task{itemOnHoliday},
-		Month:       float64(month.Unix()),
-		SelectedDay: float64(selected.Unix()),
-		ShowLunar:   false, // 关闭农历时，法定节假日正日与休/班角标仍应保留
+		Items:        []task{itemOnHoliday},
+		Month:        float64(month.Unix()),
+		SelectedDay:  float64(selected.Unix()),
+		ShowLunar:    false, // 关闭农历时，法定节假日正日与休/班角标仍应保留
+		ShowFestival: true,
 		LunarByDay: map[string]string{
 			"2026-10-01": "廿一",
 			"2026-10-05": "廿五",
@@ -220,6 +221,127 @@ func TestHolidayAndWorkdayBadgesPersistAcrossStates(t *testing.T) {
 	}
 }
 
+func TestLunarSwitchIsVisibleAndTogglesInSettings(t *testing.T) {
+	month := time.Date(2026, time.December, 1, 0, 0, 0, 0, time.Local)
+	host := testHost(t, &appState{
+		Month:        float64(month.Unix()),
+		SelectedDay:  float64(month.Unix()),
+		ShowLunar:    true,
+		LunarByDay:   map[string]string{},
+		HolidayByDay: map[string]string{},
+	})
+	app := nsgotest.Start(t, Root, nsgotest.Host(host))
+
+	app.Press("role:button 设置")
+	sw := app.Find("id:show-lunar-switch")
+	if sw == nil {
+		t.Fatal("settings should render the lunar switch")
+	}
+	if sw.Bounds().Size.Width <= 0 || sw.Bounds().Size.Height <= 0 {
+		t.Fatalf("lunar switch has no size: %+v", sw.Bounds().Size)
+	}
+	track := sw.Children[0].Bounds()
+	if track.Size.Width < 30 || track.Size.Height < 16 {
+		t.Fatalf("lunar switch track collapsed: %+v", track.Size)
+	}
+	if !sw.Props.Checked {
+		t.Fatal("lunar switch should start checked")
+	}
+
+	app.Press("id:show-lunar-switch")
+	if got := app.Find("id:show-lunar-switch"); got == nil || got.Props.Checked {
+		t.Fatalf("lunar switch after press = %v, want unchecked", got)
+	}
+}
+
+func TestFestivalSwitchShowsAndHidesFestivals(t *testing.T) {
+	month := time.Date(2026, time.December, 1, 0, 0, 0, 0, time.Local)
+	selected := time.Date(2026, time.December, 25, 0, 0, 0, 0, time.Local)
+	host := testHost(t, &appState{
+		Month:         float64(month.Unix()),
+		SelectedDay:   float64(selected.Unix()),
+		ShowLunar:     true,
+		ShowFestival:  true,
+		LunarByDay:    map[string]string{"2026-12-25": "十七"},
+		HolidayByDay:  map[string]string{},
+		FestivalByDay: map[string]string{"2026-12-25": "圣诞节"},
+	})
+	app := nsgotest.Start(t, Root, nsgotest.Host(host))
+
+	if app.Find("text:圣诞节") == nil {
+		t.Fatal("festival 圣诞节 should be visible on the calendar when enabled")
+	}
+
+	app.Press("role:button 设置")
+	sw := app.Find("id:show-festival-switch")
+	if sw == nil {
+		t.Fatal("settings should render the festival switch")
+	}
+	if sw.Bounds().Size.Width <= 0 || sw.Bounds().Size.Height <= 0 {
+		t.Fatalf("festival switch has no size: %+v", sw.Bounds().Size)
+	}
+	if !sw.Props.Checked {
+		t.Fatal("festival switch should start checked")
+	}
+
+	app.Press("id:show-festival-switch")
+	app.Press("role:button 日历")
+	if len(app.Query("text:圣诞节")) != 0 {
+		t.Fatal("festival 圣诞节 should be hidden after disabling the festival switch")
+	}
+	if app.Find("text:十七") == nil {
+		t.Fatal("lunar label 十七 should stay visible when only festivals are disabled")
+	}
+
+	app.Press("role:button 设置")
+	app.Press("id:show-festival-switch")
+	app.Press("role:button 日历")
+	if app.Find("text:圣诞节") == nil {
+		t.Fatal("festival 圣诞节 should reappear after re-enabling the festival switch")
+	}
+}
+
+func TestTodayFestivalSublabelAlignsWithOtherDays(t *testing.T) {
+	now := time.Now()
+	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+	otherDay, lunarDay := 1, 2
+	if today.Day() == 1 {
+		otherDay, lunarDay = 2, 3
+	}
+	other := time.Date(now.Year(), now.Month(), otherDay, 0, 0, 0, 0, time.Local)
+	lunar := time.Date(now.Year(), now.Month(), lunarDay, 0, 0, 0, 0, time.Local)
+	host := testHost(t, &appState{
+		Month:         float64(month.Unix()),
+		SelectedDay:   float64(today.Unix()),
+		ShowLunar:     true,
+		ShowFestival:  true,
+		LunarByDay:    map[string]string{dayKey(today): "十七", dayKey(lunar): "十六"},
+		HolidayByDay:  map[string]string{},
+		FestivalByDay: map[string]string{dayKey(today): "圣诞节", dayKey(other): "平安夜"},
+	})
+	app := nsgotest.Start(t, Root, nsgotest.Host(host))
+
+	todayLabel := app.Find("text:圣诞节")
+	subOffset := func(day time.Time, label *nsgotest.View) float64 {
+		cell := app.Find("id:day-" + dayKey(day))
+		return float64(label.Bounds().Origin.Y - cell.Bounds().Origin.Y)
+	}
+	todayOffset := subOffset(today, todayLabel)
+	for _, pair := range []struct {
+		name  string
+		day   time.Time
+		label *nsgotest.View
+	}{
+		{"festival", other, app.Find("text:平安夜")},
+		{"lunar", lunar, app.Find("text:十六")},
+	} {
+		if diff := todayOffset - subOffset(pair.day, pair.label); diff > 0.5 || diff < -0.5 {
+			t.Fatalf("today sublabel misaligned with %s sublabel: todayOffset=%.1f %sOffset=%.1f", pair.name, todayOffset, pair.name, subOffset(pair.day, pair.label))
+		}
+	}
+}
+
 func testHost(t *testing.T, state *appState) *core.Host {
 	t.Helper()
 	initial, err := json.Marshal(state)
@@ -249,6 +371,10 @@ func testHost(t *testing.T, state *appState) *core.Host {
 					state.Items[i].Done = !state.Items[i].Done
 				}
 			}
+		case "show-lunar":
+			state.ShowLunar = payload["value"].(bool)
+		case "show-festival":
+			state.ShowFestival = payload["value"].(bool)
 		case "save":
 			item := task{ID: payload["id"].(string), Title: payload["title"].(string), Note: payload["note"].(string), Date: payload["date"].(float64), Category: payload["category"].(string), Done: payload["done"].(bool), Reminder: payload["reminder"].(bool)}
 			found := false

@@ -358,6 +358,7 @@ struct LargeDeskCalendarWidget: View {
                                         info: info,
                                         summary: summary,
                                         showLunar: snapshot.showLunar,
+                                        showFestival: snapshot.showFestival,
                                         compactRow: isSixRows
                                     )
                                 }
@@ -386,6 +387,7 @@ private struct LargeCalendarDayCell: View {
     let info: DayCalendarInfo
     let summary: WidgetDaySummary?
     let showLunar: Bool
+    let showFestival: Bool
     let compactRow: Bool
 
     private let cal = DayCalc.calendar
@@ -528,7 +530,7 @@ private struct LargeCalendarDayCell: View {
     }
 
     private func subLabel(info: DayCalendarInfo) -> (text: String, color: Color, bold: Bool)? {
-        if let festival = info.festivalName {
+        if showFestival, let festival = info.festivalName {
             return (festival, WidgetPalette.holidayOff, true)
         }
         guard showLunar else { return nil }

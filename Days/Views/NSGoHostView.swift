@@ -7,9 +7,10 @@ struct NSGoHostView: UIViewRepresentable {
     @Binding var selectedDay: Date
     @Binding var displayedMonth: Date
     @Binding var showLunar: Bool
+    @Binding var showFestival: Bool
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(store: store, selectedDay: $selectedDay, displayedMonth: $displayedMonth, showLunar: $showLunar)
+        Coordinator(store: store, selectedDay: $selectedDay, displayedMonth: $displayedMonth, showLunar: $showLunar, showFestival: $showFestival)
     }
 
     func makeUIView(context: Context) -> NSGoView {
@@ -33,7 +34,7 @@ struct NSGoHostView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: NSGoView, context: Context) {
-        context.coordinator.updateBindings(selectedDay: $selectedDay, displayedMonth: $displayedMonth, showLunar: $showLunar)
+        context.coordinator.updateBindings(selectedDay: $selectedDay, displayedMonth: $displayedMonth, showLunar: $showLunar, showFestival: $showFestival)
         view.send("calendar-state", ["json": snapshotJSON])
     }
 
@@ -43,19 +44,22 @@ struct NSGoHostView: UIViewRepresentable {
         private var selectedDay: Binding<Date>
         private var displayedMonth: Binding<Date>
         private var showLunar: Binding<Bool>
+        private var showFestival: Binding<Bool>
         private let calendar = DayCalc.calendar
 
-        init(store: TodoStore, selectedDay: Binding<Date>, displayedMonth: Binding<Date>, showLunar: Binding<Bool>) {
+        init(store: TodoStore, selectedDay: Binding<Date>, displayedMonth: Binding<Date>, showLunar: Binding<Bool>, showFestival: Binding<Bool>) {
             self.store = store
             self.selectedDay = selectedDay
             self.displayedMonth = displayedMonth
             self.showLunar = showLunar
+            self.showFestival = showFestival
         }
 
-        func updateBindings(selectedDay: Binding<Date>, displayedMonth: Binding<Date>, showLunar: Binding<Bool>) {
+        func updateBindings(selectedDay: Binding<Date>, displayedMonth: Binding<Date>, showLunar: Binding<Bool>, showFestival: Binding<Bool>) {
             self.selectedDay = selectedDay
             self.displayedMonth = displayedMonth
             self.showLunar = showLunar
+            self.showFestival = showFestival
         }
 
         func handle(_ payload: [String: Any], reply: @escaping (String) -> Void) async {
@@ -127,6 +131,10 @@ struct NSGoHostView: UIViewRepresentable {
                 showLunar.wrappedValue = payload["value"] as? Bool ?? true
                 UserDefaults.standard.set(showLunar.wrappedValue, forKey: "days.showLunarOnGrid")
                 store.syncWidgetSnapshot(showLunar: showLunar.wrappedValue)
+            case "show-festival":
+                showFestival.wrappedValue = payload["value"] as? Bool ?? true
+                UserDefaults.standard.set(showFestival.wrappedValue, forKey: "days.showFestivalOnGrid")
+                store.syncWidgetSnapshot(showLunar: showLunar.wrappedValue, showFestival: showFestival.wrappedValue)
             default:
                 break
             }
@@ -139,7 +147,8 @@ struct NSGoHostView: UIViewRepresentable {
                 items: store.items,
                 displayedMonth: displayedMonth.wrappedValue,
                 selectedDay: selectedDay.wrappedValue,
-                showLunar: showLunar.wrappedValue
+                showLunar: showLunar.wrappedValue,
+                showFestival: showFestival.wrappedValue
             )
             guard let response = try? JSONSerialization.data(
                 withJSONObject: ["state": json, "message": message],
@@ -164,7 +173,8 @@ enum CalendarSnapshot {
         items: [TodoItem],
         displayedMonth: Date,
         selectedDay: Date,
-        showLunar: Bool
+        showLunar: Bool,
+        showFestival: Bool
     ) -> String {
         let cal = DayCalc.calendar
         let month = DayCalc.startOfMonth(displayedMonth)
@@ -212,6 +222,7 @@ enum CalendarSnapshot {
             "month": month.timeIntervalSince1970,
             "selectedDay": DayCalc.startOfDay(selectedDay).timeIntervalSince1970,
             "showLunar": showLunar,
+            "showFestival": showFestival,
             "lunarByDay": lunar,
             "holidayByDay": holidays,
             "festivalByDay": festivals,

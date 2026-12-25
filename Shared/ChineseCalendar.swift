@@ -69,7 +69,7 @@ enum ChineseCalendar {
             if !jieQi.isEmpty {
                 info.solarTerm = jieQi
             }
-            info.festivalName = legalFestivalName(solar: solar, lunar: lunar, solarTerm: info.solarTerm)
+            info.festivalName = displayFestivalName(solar: solar, lunar: lunar, solarTerm: info.solarTerm)
             let monthText = lunar.monthInChinese + "月"
             let dayText = lunar.dayInChinese
             info.lunarShort = dayText == "初一" ? monthText : dayText
@@ -80,14 +80,11 @@ enum ChineseCalendar {
         return info
     }
 
-    private static func legalFestivalName(solar: Solar, lunar: Lunar, solarTerm: String?) -> String? {
-        for name in lunar.festivals {
-            switch name {
-            case "除夕", "春节", "端午节", "中秋节":
-                return name
-            default:
-                break
-            }
+    /// 法定节日优先于普通节日；格子宽度有限，过长节日名映射为短名。
+    private static func displayFestivalName(solar: Solar, lunar: Lunar, solarTerm: String?) -> String? {
+        let legalLunar: Set<String> = ["除夕", "春节", "端午节", "中秋节"]
+        for name in lunar.festivals where legalLunar.contains(name) {
+            return name
         }
         for name in solar.festivals {
             switch name {
@@ -102,7 +99,26 @@ enum ChineseCalendar {
         if solarTerm == "清明" {
             return "清明"
         }
+        for name in lunar.festivals {
+            return festivalShortName(name)
+        }
+        for name in solar.festivals {
+            return festivalShortName(name)
+        }
         return nil
+    }
+
+    private static let festivalShortNames: [String: String] = [
+        "消费者权益日": "权益日",
+        "全国中小学生安全教育日": "安全教育",
+        "全民国防教育日": "国防教育",
+        "万圣节前夜": "万圣夜",
+        "全国助残日": "助残日",
+        "世界住房日": "住房日"
+    ]
+
+    private static func festivalShortName(_ name: String) -> String {
+        festivalShortNames[name] ?? name
     }
 
     private static func holidayName(_ raw: String) -> String {

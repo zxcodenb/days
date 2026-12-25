@@ -816,7 +816,17 @@ func calendarDayCell(
 		}
 	}
 
-	bodyChildren := []core.Node{dayNumberNode}
+	// 固定日期数字槽高度，避免今天（26pt 实心圆）与普通数字行高不同导致下方副标签错位。
+	bodyChildren := []core.Node{
+		core.View{
+			Style: core.Style{
+				Height:         core.Pt(26),
+				AlignItems:     core.AlignCenter,
+				JustifyContent: core.JustifyCenter,
+			},
+			Children: []core.Node{dayNumberNode},
+		},
+	}
 	if inside && subText != "" {
 		bodyChildren = append(bodyChildren, core.Text{
 			Content:  subText,
@@ -956,8 +966,10 @@ func cellSubLabel(state *appState, day time.Time, inside bool) (string, core.Col
 		return "", mutedLight, false
 	}
 	key := dayKey(day)
-	if festival := state.FestivalByDay[key]; festival != "" {
-		return festival, doneGreen, true
+	if state.ShowFestival {
+		if festival := state.FestivalByDay[key]; festival != "" {
+			return festival, doneGreen, true
+		}
 	}
 	if !state.ShowLunar {
 		return "", mutedLight, false

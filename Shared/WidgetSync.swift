@@ -21,8 +21,24 @@ struct WidgetTodoPreview: Codable, Equatable, Identifiable {
 
 struct WidgetSnapshot: Codable, Equatable {
     var showLunar: Bool = true
+    var showFestival: Bool = true
     var daySummaries: [String: WidgetDaySummary] = [:]
     var todayItems: [WidgetTodoPreview] = []
+
+    init(showLunar: Bool = true, showFestival: Bool = true, daySummaries: [String: WidgetDaySummary] = [:], todayItems: [WidgetTodoPreview] = []) {
+        self.showLunar = showLunar
+        self.showFestival = showFestival
+        self.daySummaries = daySummaries
+        self.todayItems = todayItems
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        showLunar = try container.decodeIfPresent(Bool.self, forKey: .showLunar) ?? true
+        showFestival = try container.decodeIfPresent(Bool.self, forKey: .showFestival) ?? true
+        daySummaries = try container.decodeIfPresent([String: WidgetDaySummary].self, forKey: .daySummaries) ?? [:]
+        todayItems = try container.decodeIfPresent([WidgetTodoPreview].self, forKey: .todayItems) ?? []
+    }
 }
 
 /// 通过同 Team 的共享 Keychain 访问组在主 App 与桌面小组件之间同步精简日历待办摘要，

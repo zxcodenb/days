@@ -743,6 +743,39 @@ func listScreen(
 	}
 }
 
+// base.Switch 本身不带尺寸与配色，需显式给出轨道和滑块样式才会渲染出来。
+func toggleSwitch(label, testID string, checked func() bool, onChange func(bool)) base.Switch {
+	return base.Switch{
+		Label:    label,
+		TestID:   testID,
+		Checked:  checked,
+		OnChange: onChange,
+		TrackStyle: core.Style{
+			Width:        core.Pt(44),
+			Height:       core.Pt(26),
+			Padding:      core.All(2),
+			CornerRadius: 13,
+		},
+		TrackStyleFunc: func() core.Style {
+			return core.Style{
+				Background: core.RGB(0xd9dbe1),
+				Checked:    &core.Style{Background: accent, AlignItems: core.AlignEnd},
+			}
+		},
+		ThumbStyle: core.Style{
+			Width:        core.Pt(22),
+			Height:       core.Pt(22),
+			CornerRadius: 11,
+		},
+		ThumbStyleFunc: func() core.Style {
+			return core.Style{
+				Background: paper,
+				Shadows:    []core.BoxShadow{{Offset: core.Point{X: 0, Y: 1}, Blur: 3, Color: core.RGBA(0x000000, 0.18)}},
+			}
+		},
+	}
+}
+
 func settingsScreen(cx *core.Scope, state *core.Signal[*appState], call func(map[string]any, func(*appState, string))) core.Node {
 	return core.Dynamic(func(*core.Scope) core.Node {
 		current := state.Get()
@@ -783,14 +816,49 @@ func settingsScreen(cx *core.Scope, state *core.Signal[*appState], call func(map
 								core.Text{Content: "在日历日期下方展示农历与二十四节气", Style: core.Style{FontSize: 12, Color: muted}},
 							},
 						},
-						base.Switch{
-							Label:   "在日历格子上显示农历",
-							Checked: func() bool { return current.ShowLunar },
-							OnChange: func(value bool) {
-								cx.PlayHaptic(core.HapticSelection)
-								call(map[string]any{"type": "show-lunar", "value": value}, nil)
+						toggleSwitch("在日历格子上显示农历", "show-lunar-switch", func() bool { return current.ShowLunar }, func(value bool) {
+							cx.PlayHaptic(core.HapticSelection)
+							call(map[string]any{"type": "show-lunar", "value": value}, nil)
+						}),
+					},
+				},
+				core.View{
+					Style: core.Style{
+						Direction:    core.Row,
+						AlignItems:   core.AlignCenter,
+						Gap:          12,
+						Padding:      core.Symmetric(14, 16),
+						Background:   paper,
+						CornerRadius: 18,
+						BorderColor:  divider,
+						BorderWidth:  0.6,
+						Shadows: []core.BoxShadow{
+							{Offset: core.Point{X: 0, Y: 4}, Blur: 14, Color: core.RGBA(0x0f172a, 0.04)},
+						},
+					},
+					Children: []core.Node{
+						core.View{
+							Style: core.Style{
+								Width:          core.Pt(34),
+								Height:         core.Pt(34),
+								CornerRadius:   10,
+								Background:     core.RGB(0xfff4e5),
+								AlignItems:     core.AlignCenter,
+								JustifyContent: core.JustifyCenter,
+							},
+							Children: []core.Node{iconNode(svgSparkle, 18, core.RGB(0xee8a1f))},
+						},
+						core.View{
+							Style: core.Style{FlexGrow: 1, Direction: core.Column, Gap: 1},
+							Children: []core.Node{
+								core.Text{Content: "显示节日", Style: core.Style{FontSize: 15, FontWeight: core.FontWeightSemibold, Color: ink}},
+								core.Text{Content: "在日历日期下方展示传统与公历节日", Style: core.Style{FontSize: 12, Color: muted}},
 							},
 						},
+						toggleSwitch("在日历格子上显示节日", "show-festival-switch", func() bool { return current.ShowFestival }, func(value bool) {
+							cx.PlayHaptic(core.HapticSelection)
+							call(map[string]any{"type": "show-festival", "value": value}, nil)
+						}),
 					},
 				},
 			},
@@ -867,7 +935,7 @@ func editorScreen(cx *core.Scope, current *editorState, call func(map[string]any
 					Style:    core.Style{FlexGrow: 1},
 					Children: []core.Node{core.Text{Content: "到时提醒", Style: core.Style{FontSize: 15, FontWeight: core.FontWeightSemibold, Color: ink}}},
 				},
-				base.Switch{Label: "到时提醒", Checked: current.Reminder.Get, OnChange: current.Reminder.Set},
+				toggleSwitch("到时提醒", "reminder-switch", current.Reminder.Get, current.Reminder.Set),
 			},
 		},
 		fieldLabel("备注"),

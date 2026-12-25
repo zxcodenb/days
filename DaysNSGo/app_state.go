@@ -39,6 +39,7 @@ type appState struct {
 	Month             float64           `json:"month"`
 	SelectedDay       float64           `json:"selectedDay"`
 	ShowLunar         bool              `json:"showLunar"`
+	ShowFestival      bool              `json:"showFestival"`
 	LunarByDay        map[string]string `json:"lunarByDay"`
 	HolidayByDay      map[string]string `json:"holidayByDay"`
 	FestivalByDay     map[string]string `json:"festivalByDay"`
@@ -68,7 +69,7 @@ func parseState(value any) *appState {
 			raw = text
 		}
 	}
-	var state appState
+	state := appState{ShowFestival: true}
 	if raw != "" && json.Unmarshal([]byte(raw), &state) == nil && state.Month > 0 {
 		if state.LunarByDay == nil {
 			state.LunarByDay = map[string]string{}
@@ -94,6 +95,7 @@ func parseState(value any) *appState {
 		Month:             float64(start.Unix()),
 		SelectedDay:       float64(time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).Unix()),
 		ShowLunar:         true,
+		ShowFestival:      true,
 		LunarByDay:        map[string]string{},
 		HolidayByDay:      map[string]string{},
 		FestivalByDay:     map[string]string{},

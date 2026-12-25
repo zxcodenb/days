@@ -55,6 +55,7 @@ struct DaysProvider: TimelineProvider {
         }
         return WidgetSnapshot(
             showLunar: true,
+            showFestival: true,
             daySummaries: [
                 key(2): WidgetDaySummary(category: "work", total: 1, done: 1),
                 key(6): WidgetDaySummary(category: "sport", total: 1, done: 1),

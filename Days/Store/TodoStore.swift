@@ -122,9 +122,11 @@ final class TodoStore {
         syncWidgetSnapshot()
     }
 
-    func syncWidgetSnapshot(showLunar: Bool? = nil) {
+    func syncWidgetSnapshot(showLunar: Bool? = nil, showFestival: Bool? = nil) {
         let lunarEnabled = showLunar
             ?? (UserDefaults.standard.object(forKey: "days.showLunarOnGrid") as? Bool ?? true)
+        let festivalEnabled = showFestival
+            ?? (UserDefaults.standard.object(forKey: "days.showFestivalOnGrid") as? Bool ?? true)
         let now = Date()
         let todayStart = DayCalc.startOfDay(now)
 
@@ -155,6 +157,7 @@ final class TodoStore {
 
         WidgetSync.save(WidgetSnapshot(
             showLunar: lunarEnabled,
+            showFestival: festivalEnabled,
             daySummaries: summaries,
             todayItems: todayPreviews
         ))
