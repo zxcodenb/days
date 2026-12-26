@@ -1,5 +1,24 @@
 import Foundation
 
+struct CalendarDisplay: Codable, Equatable {
+    enum Weekend: String, Codable { case muted, normal, blue }
+
+    var sundayFirst = false
+    var weekend: Weekend = .muted
+    var hideAdjacent = false
+
+    var weekdays: [String] {
+        sundayFirst ? ["日", "一", "二", "三", "四", "五", "六"] : ["一", "二", "三", "四", "五", "六", "日"]
+    }
+
+    static var current: Self {
+        let defaults = UserDefaults.standard
+        return Self(sundayFirst: defaults.bool(forKey: "days.sundayFirst"),
+                    weekend: Weekend(rawValue: defaults.string(forKey: "days.weekend") ?? "") ?? .muted,
+                    hideAdjacent: defaults.bool(forKey: "days.hideAdjacent"))
+    }
+}
+
 enum DayCalc {
     /// 周一为一周第一天。
     static var calendar: Calendar {
@@ -25,19 +44,11 @@ enum DayCalc {
         return range.compactMap { c.date(byAdding: .day, value: $0 - 1, to: start) }
     }
 
-    /// 月初前需要留空的格子数（周一开头）。
-    static func leadingEmptyDays(_ month: Date) -> Int {
-        let c = calendar
-        let weekday = c.component(.weekday, from: startOfMonth(month))
-        return (weekday - c.firstWeekday + 7) % 7
-    }
-
-    /// 月历网格的完整日期（周一开头，包含上月末与下月初的补齐日期）。
-    /// 默认按当月实际覆盖周数生成（4~6 行），避免多出整行纯下月日期。
-    static func gridDays(for month: Date, fixedSixRows: Bool = false) -> [Date] {
+    /// 包含首尾两周的补齐日期，表头和日期使用相同的周起始日。
+    static func gridDays(for month: Date, sundayFirst: Bool = false, fixedSixRows: Bool = false) -> [Date] {
         let c = calendar
         let first = startOfMonth(month)
-        let leading = leadingEmptyDays(month)
+        let leading = (c.component(.weekday, from: first) - (sundayFirst ? 1 : 2) + 7) % 7
         let daysCount = c.range(of: .day, in: .month, for: first)?.count ?? 30
         let rows = fixedSixRows ? 6 : max(4, (leading + daysCount + 6) / 7)
         let total = rows * 7

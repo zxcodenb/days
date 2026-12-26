@@ -465,6 +465,11 @@ func calendarPaperFace(
 	onOpenPicker func(),
 ) core.Node {
 	weekdays := []string{"一", "二", "三", "四", "五", "六", "日"}
+	leading := (int(month.Weekday()) + 6) % 7
+	if state.SundayFirst {
+		weekdays = []string{"日", "一", "二", "三", "四", "五", "六"}
+		leading = int(month.Weekday())
+	}
 	weekdayNodes := make([]core.Node, 0, len(weekdays))
 	for _, wd := range weekdays {
 		weekdayNodes = append(weekdayNodes, core.View{
@@ -489,7 +494,6 @@ func calendarPaperFace(
 		})
 	}
 
-	leading := (int(month.Weekday()) + 6) % 7
 	daysInMonth := time.Date(month.Year(), month.Month()+1, 0, 0, 0, 0, 0, month.Location()).Day()
 	rows := (leading + daysInMonth + 6) / 7
 	if rows < 5 {
@@ -504,6 +508,10 @@ func calendarPaperFace(
 		for col := range 7 {
 			day := first.AddDate(0, 0, week*7+col)
 			inside := day.Month() == month.Month()
+			if !inside && state.HideAdjacent {
+				cells = append(cells, core.View{Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), Height: core.Pt(46)}})
+				continue
+			}
 			isSelected := sameDay(day, selected)
 			isToday := sameDay(day, today)
 			summary, hasItems := state.daySummaryOn(day)
@@ -750,7 +758,7 @@ func calendarDayCell(
 	hasCellDecor := false
 
 	if !inside {
-		numColor = core.RGB(0xc8cad0)
+		numColor = core.RGB(0x9a9faa)
 	} else {
 		if holidayBadge == "休" {
 			cellBg = core.RGBA(0x20b46c, 0.065)
@@ -762,7 +770,14 @@ func calendarDayCell(
 			numWeight = core.FontWeightSemibold
 			hasCellDecor = true
 		} else if isWeekend {
-			numColor = core.RGB(0x6c707a)
+			switch state.Weekend {
+			case "blue":
+				numColor = accent
+			case "normal":
+				numColor = ink
+			default:
+				numColor = core.RGB(0x555b66)
+			}
 		}
 
 		if isSelected && !isToday {
@@ -978,7 +993,7 @@ func cellSubLabel(state *appState, day time.Time, inside bool) (string, core.Col
 		return term, accent, false
 	}
 	if lunar := state.LunarByDay[key]; lunar != "" {
-		return lunar, mutedLight, false
+		return lunar, muted, false
 	}
 	return "", mutedLight, false
 }

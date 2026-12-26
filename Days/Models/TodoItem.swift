@@ -72,6 +72,14 @@ struct TodoItem: Identifiable, Codable, Hashable {
     var isDone: Bool = false
     var hasReminder: Bool = false
     var createdAt: Date = Date()
+    // 旧版待办没有提前量，仍在待办时间提醒。
+    var reminderLead: Int?
+
+    func reminderDate(after now: Date) -> Date? {
+        guard hasReminder, !isDone else { return nil }
+        let fireDate = date.addingTimeInterval(-Double(reminderLead ?? 0) * 60)
+        return fireDate > now ? fireDate : nil
+    }
 
     var timeText: String { DayFormatters.time.string(from: date) }
 

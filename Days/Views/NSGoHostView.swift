@@ -8,6 +8,7 @@ struct NSGoHostView: UIViewRepresentable {
     @Binding var displayedMonth: Date
     @Binding var showLunar: Bool
     @Binding var showFestival: Bool
+    let pickTime: () -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(store: store, selectedDay: $selectedDay, displayedMonth: $displayedMonth, showLunar: $showLunar, showFestival: $showFestival)
@@ -18,13 +19,18 @@ struct NSGoHostView: UIViewRepresentable {
         view.params = ["state": snapshotJSON]
         view.tokens = ["accent": "#4A78E8"]
         view.onError = { message in NSLog("NSGo: %@", message) }
-        view.handle("action") { data, reply in
+        view.handle("action") { [pickTime] data, reply in
             guard let payload = data as? [String: Any] else {
                 reply(nil, "Invalid action payload")
                 return
             }
             let coordinator = context.coordinator
             Task { @MainActor in
+                if payload["type"] as? String == "pick-time" {
+                    pickTime()
+                    reply("{}", nil)
+                    return
+                }
                 await coordinator.handle(payload) { response in
                     reply(response, nil)
                 }
@@ -107,17 +113,30 @@ struct NSGoHostView: UIViewRepresentable {
                 guard let title = payload["title"] as? String,
                       let seconds = number(payload["date"]) else { break }
                 let wantsReminder = payload["reminder"] as? Bool ?? false
-                if wantsReminder, !(await NotificationManager.shared.requestAuthorization()) {
-                    message = "通知权限未开启，已关闭提醒"
+                let date = Date(timeIntervalSince1970: seconds)
+                let lead = Int(number(payload["reminderLead"]) ?? 0)
+                let done = payload["done"] as? Bool ?? false
+                if wantsReminder && !done {
+                    guard date.addingTimeInterval(-Double(lead) * 60) > Date() else {
+                        message = "提醒时间已过，请调整日期、提前量或关闭提醒"
+                        break
+                    }
+                    let allowed = await NotificationManager.shared.requestAuthorization()
+                    await NotificationManager.shared.refreshStatus()
+                    guard allowed else {
+                        message = "请在系统设置中允许通知，或关闭这条待办的提醒"
+                        break
+                    }
                 }
                 let category = TodoCategory(rawValue: payload["category"] as? String ?? "life") ?? .life
                 var item = TodoItem(
                     title: title,
                     note: payload["note"] as? String ?? "",
-                    date: Date(timeIntervalSince1970: seconds),
+                    date: date,
                     category: category,
-                    isDone: payload["done"] as? Bool ?? false,
-                    hasReminder: wantsReminder && message.isEmpty
+                    isDone: done,
+                    hasReminder: wantsReminder,
+                    reminderLead: lead
                 )
                 if let id = payload["id"] as? String, let uuid = UUID(uuidString: id),
                    let existing = store.items.first(where: { $0.id == uuid }) {
@@ -135,6 +154,32 @@ struct NSGoHostView: UIViewRepresentable {
                 showFestival.wrappedValue = payload["value"] as? Bool ?? true
                 UserDefaults.standard.set(showFestival.wrappedValue, forKey: "days.showFestivalOnGrid")
                 store.syncWidgetSnapshot(showLunar: showLunar.wrappedValue, showFestival: showFestival.wrappedValue)
+            case "preference":
+                guard let key = payload["key"] as? String else { break }
+                let defaults = UserDefaults.standard
+                switch key {
+                case "sundayFirst", "hideAdjacent", "hideCompleted", "confirmDelete", "defaultReminder":
+                    guard let enabled = payload["value"] as? Bool else { break }
+                    defaults.set(enabled, forKey: "days." + key)
+                case "weekend", "defaultCategory", "defaultDate":
+                    guard let value = payload["value"] as? String else { break }
+                    defaults.set(value, forKey: "days." + key)
+                case "defaultLead":
+                    guard let minutes = number(payload["value"]) else { break }
+                    defaults.set(Int(minutes), forKey: "days.defaultLead")
+                default: break
+                }
+                if ["sundayFirst", "weekend", "hideAdjacent", "hideCompleted"].contains(key) {
+                    store.syncWidgetSnapshot()
+                }
+            case "request-notifications":
+                _ = await NotificationManager.shared.requestAuthorization()
+                await NotificationManager.shared.refreshStatus()
+            case "notification-settings", "feedback":
+                let address = type == "feedback" ? "https://github.com/zxcodenb/days/issues/new" : UIApplication.openNotificationSettingsURLString
+                if let url = URL(string: address), !(await UIApplication.shared.open(url)) {
+                    message = "无法打开页面，请稍后再试"
+                }
             default:
                 break
             }
@@ -148,7 +193,8 @@ struct NSGoHostView: UIViewRepresentable {
                 displayedMonth: displayedMonth.wrappedValue,
                 selectedDay: selectedDay.wrappedValue,
                 showLunar: showLunar.wrappedValue,
-                showFestival: showFestival.wrappedValue
+                showFestival: showFestival.wrappedValue,
+                defaultTime: UserDefaults.standard.object(forKey: "days.defaultTime") as? Int ?? -1
             )
             guard let response = try? JSONSerialization.data(
                 withJSONObject: ["state": json, "message": message],
@@ -174,9 +220,12 @@ enum CalendarSnapshot {
         displayedMonth: Date,
         selectedDay: Date,
         showLunar: Bool,
-        showFestival: Bool
+        showFestival: Bool,
+        defaultTime: Int
     ) -> String {
         let cal = DayCalc.calendar
+        let defaults = UserDefaults.standard
+        let display = CalendarDisplay.current
         let month = DayCalc.startOfMonth(displayedMonth)
         var lunar: [String: String] = [:]
         var holidays: [String: String] = [:]
@@ -186,7 +235,7 @@ enum CalendarSnapshot {
 
         let months = [-1, 0, 1].compactMap { cal.date(byAdding: .month, value: $0, to: month) }
         for targetMonth in months {
-            for day in DayCalc.gridDays(for: targetMonth) {
+            for day in DayCalc.gridDays(for: targetMonth, sundayFirst: display.sundayFirst) {
                 let parts = cal.dateComponents([.year, .month, .day], from: day)
                 let key = String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
                 if lunar[key] != nil || holidays[key] != nil || festivals[key] != nil || holidayBadges[key] != nil { continue }
@@ -213,7 +262,8 @@ enum CalendarSnapshot {
                 "date": item.date.timeIntervalSince1970,
                 "category": item.category.rawValue,
                 "done": item.isDone,
-                "reminder": item.hasReminder
+                "reminder": item.hasReminder,
+                "reminderLead": item.reminderLead ?? 0
             ] as [String: Any]
         }
 
@@ -223,6 +273,20 @@ enum CalendarSnapshot {
             "selectedDay": DayCalc.startOfDay(selectedDay).timeIntervalSince1970,
             "showLunar": showLunar,
             "showFestival": showFestival,
+            "sundayFirst": display.sundayFirst,
+            "weekend": display.weekend.rawValue,
+            "hideAdjacent": display.hideAdjacent,
+            "hideCompleted": defaults.bool(forKey: "days.hideCompleted"),
+            "confirmDelete": defaults.object(forKey: "days.confirmDelete") as? Bool ?? true,
+            "defaultCategory": defaults.string(forKey: "days.defaultCategory") ?? "life",
+            "defaultDate": defaults.string(forKey: "days.defaultDate") ?? "context",
+            "defaultTime": defaultTime,
+            "defaultLead": defaults.integer(forKey: "days.defaultLead"),
+            "defaultReminder": defaults.bool(forKey: "days.defaultReminder"),
+            "notificationState": NotificationManager.shared.status,
+            "canRequestNotifications": NotificationManager.shared.authorization == .notDetermined,
+            "appVersion": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
+            "appBuild": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
             "lunarByDay": lunar,
             "holidayByDay": holidays,
             "festivalByDay": festivals,

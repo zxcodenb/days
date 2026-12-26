@@ -13,8 +13,8 @@ import (
 
 var (
 	ink        = core.RGB(0x111216)
-	muted      = core.RGB(0x7b7e86)
-	mutedLight = core.RGB(0x9ea1aa)
+	muted      = core.RGB(0x626873)
+	mutedLight = core.RGB(0x747b86)
 	paper      = core.RGB(0xffffff)
 	canvas     = core.RGB(0xfafafb)
 	pillBg     = core.RGB(0xf1f2f5)
@@ -29,11 +29,11 @@ func main() { nsgo.Run(Root) }
 func Root(cx *core.Scope) core.Node {
 	initial := parseState(cx.HostParams())
 	state := core.NewSignal(cx, initial)
-	rows := core.NewCollection(cx, func(entry listEntry) string { return entry.ID }, listEntries(initial.Items))
+	rows := core.NewCollection(cx, func(entry listEntry) string { return entry.ID }, initial.listEntries())
 	cx.OnHostEvent("calendar-state", func(data any) {
 		updated := parseState(data)
 		state.Set(updated)
-		rows.Replace(listEntries(updated.Items))
+		rows.Replace(updated.listEntries())
 	})
 
 	tab := core.NewSignal(cx, "calendar")
@@ -90,7 +90,7 @@ func Root(cx *core.Scope) core.Node {
 			if response.State != "" {
 				updated := parseState(response.State)
 				state.Set(updated)
-				rows.Replace(listEntries(updated.Items))
+				rows.Replace(updated.listEntries())
 				newPending, _, _ := updated.monthPendingAndDone(updated.month())
 				dir := 1
 				if updated.Month < oldState.Month {
@@ -134,10 +134,12 @@ func Root(cx *core.Scope) core.Node {
 		draft.ID = ""
 		draft.Title.Set("")
 		draft.Note.Set("")
-		draft.Date.Set(date)
-		draft.Category.Set("life")
+		current := state.Get()
+		draft.Date.Set(current.newTaskDate(date, time.Now()))
+		draft.Category.Set(current.newCategory())
 		draft.Done.Set(false)
-		draft.Reminder.Set(false)
+		draft.Reminder.Set(current.DefaultReminder)
+		draft.ReminderLead.Set(current.DefaultLead)
 		editor.Set(draft)
 		message.Set("")
 	}
@@ -149,6 +151,8 @@ func Root(cx *core.Scope) core.Node {
 		draft.Category.Set(item.Category)
 		draft.Done.Set(item.Done)
 		draft.Reminder.Set(item.Reminder)
+		draft.ReminderLead.Set(item.ReminderLead)
+		draft.ConfirmDelete = state.Get().ConfirmDelete
 		editor.Set(draft)
 		message.Set("")
 	}
@@ -165,7 +169,7 @@ func Root(cx *core.Scope) core.Node {
 			PaddingEnv: core.EnvEdges{Top: core.EnvSafeArea, Left: core.EnvSafeArea, Right: core.EnvSafeArea},
 		},
 		Children: []core.Node{
-			core.Dynamic(func(*core.Scope) core.Node {
+			core.Dynamic(func(tabScope *core.Scope) core.Node {
 				switch tab.Get() {
 				case "calendar":
 					return calendarScreen(cx, state, deck, listScope, heroPrev, heroDir, heroRoll, shiftMonthAnimated, selectDay, jumpToday, call, picker, openNew, openEdit)
@@ -179,7 +183,7 @@ func Root(cx *core.Scope) core.Node {
 					}
 					return listScreen(cx, state, rows, call, jumpToday, openNew, openEdit, jumpToDay)
 				default:
-					return settingsScreen(cx, state, call)
+					return settingsScreen(tabScope, state, call)
 				}
 			}),
 			core.Dynamic(func(*core.Scope) core.Node {
@@ -206,9 +210,9 @@ func Root(cx *core.Scope) core.Node {
 				return core.View{}
 			}),
 			floatingBottomBar(cx, tab, openNew, state),
-			core.Dynamic(func(*core.Scope) core.Node {
+			core.Dynamic(func(editorScope *core.Scope) core.Node {
 				if value := editor.Get(); value != nil {
-					return editorScreen(cx, value, call, cancelEdit, message)
+					return editorScreen(editorScope, value, call, cancelEdit, message)
 				}
 				if picker.Get() {
 					return monthPicker(cx, state.Get(), picker, call)
@@ -228,6 +232,7 @@ func newEditor(cx *core.Scope, id, title, note string, date time.Time, category 
 		Category: core.NewSignal(cx, category),
 		Done:     core.NewSignal(cx, done),
 		Reminder: core.NewSignal(cx, reminder),
+		ReminderLead: core.NewSignal(cx, 0),
 	}
 }
 
@@ -418,7 +423,7 @@ func calendarScreen(
 									},
 									base.Button{
 										Label:   "添加待办",
-										OnPress: func(core.PressEvent) { openNew(defaultDate(selected)) },
+										OnPress: func(core.PressEvent) { openNew(selected) },
 										Style: core.Style{
 											Direction:      core.Row,
 											AlignItems:     core.AlignCenter,
@@ -709,7 +714,7 @@ func listScreen(
 				Gap:           2,
 				HideIndicator: true,
 				Style:         core.Style{FlexGrow: 1, Padding: core.Symmetric(6, 20)},
-				Empty:         emptyTaskState(func() { openNew(defaultDate(time.Now())) }),
+				Empty:         emptyTaskState(state, func() { openNew(time.Now()) }),
 				Footer:        core.View{Style: core.Style{Height: core.Pt(118)}},
 				Row: func(_ *core.Scope, row core.ListRow) core.Node {
 					return core.Dynamic(func(*core.Scope) core.Node {
@@ -774,96 +779,6 @@ func toggleSwitch(label, testID string, checked func() bool, onChange func(bool)
 			}
 		},
 	}
-}
-
-func settingsScreen(cx *core.Scope, state *core.Signal[*appState], call func(map[string]any, func(*appState, string))) core.Node {
-	return core.Dynamic(func(*core.Scope) core.Node {
-		current := state.Get()
-		return core.View{
-			Style: core.Style{FlexGrow: 1, Direction: core.Column, Gap: 18, Padding: core.Edges{Top: 12, Right: 20, Bottom: 20, Left: 20}},
-			Children: []core.Node{
-				core.Text{Content: "设置", Style: core.Style{FontSize: 28, FontWeight: core.FontWeightBold, Color: ink, LetterSpacing: -0.5}},
-				core.View{
-					Style: core.Style{
-						Direction:    core.Row,
-						AlignItems:   core.AlignCenter,
-						Gap:          12,
-						Padding:      core.Symmetric(14, 16),
-						Background:   paper,
-						CornerRadius: 18,
-						BorderColor:  divider,
-						BorderWidth:  0.6,
-						Shadows: []core.BoxShadow{
-							{Offset: core.Point{X: 0, Y: 4}, Blur: 14, Color: core.RGBA(0x0f172a, 0.04)},
-						},
-					},
-					Children: []core.Node{
-						core.View{
-							Style: core.Style{
-								Width:          core.Pt(34),
-								Height:         core.Pt(34),
-								CornerRadius:   10,
-								Background:     core.RGB(0xf0f4ff),
-								AlignItems:     core.AlignCenter,
-								JustifyContent: core.JustifyCenter,
-							},
-							Children: []core.Node{iconNode(svgLunarMoon, 18, accent)},
-						},
-						core.View{
-							Style: core.Style{FlexGrow: 1, Direction: core.Column, Gap: 1},
-							Children: []core.Node{
-								core.Text{Content: "显示农历与节气", Style: core.Style{FontSize: 15, FontWeight: core.FontWeightSemibold, Color: ink}},
-								core.Text{Content: "在日历日期下方展示农历与二十四节气", Style: core.Style{FontSize: 12, Color: muted}},
-							},
-						},
-						toggleSwitch("在日历格子上显示农历", "show-lunar-switch", func() bool { return current.ShowLunar }, func(value bool) {
-							cx.PlayHaptic(core.HapticSelection)
-							call(map[string]any{"type": "show-lunar", "value": value}, nil)
-						}),
-					},
-				},
-				core.View{
-					Style: core.Style{
-						Direction:    core.Row,
-						AlignItems:   core.AlignCenter,
-						Gap:          12,
-						Padding:      core.Symmetric(14, 16),
-						Background:   paper,
-						CornerRadius: 18,
-						BorderColor:  divider,
-						BorderWidth:  0.6,
-						Shadows: []core.BoxShadow{
-							{Offset: core.Point{X: 0, Y: 4}, Blur: 14, Color: core.RGBA(0x0f172a, 0.04)},
-						},
-					},
-					Children: []core.Node{
-						core.View{
-							Style: core.Style{
-								Width:          core.Pt(34),
-								Height:         core.Pt(34),
-								CornerRadius:   10,
-								Background:     core.RGB(0xfff4e5),
-								AlignItems:     core.AlignCenter,
-								JustifyContent: core.JustifyCenter,
-							},
-							Children: []core.Node{iconNode(svgSparkle, 18, core.RGB(0xee8a1f))},
-						},
-						core.View{
-							Style: core.Style{FlexGrow: 1, Direction: core.Column, Gap: 1},
-							Children: []core.Node{
-								core.Text{Content: "显示节日", Style: core.Style{FontSize: 15, FontWeight: core.FontWeightSemibold, Color: ink}},
-								core.Text{Content: "在日历日期下方展示传统与公历节日", Style: core.Style{FontSize: 12, Color: muted}},
-							},
-						},
-						toggleSwitch("在日历格子上显示节日", "show-festival-switch", func() bool { return current.ShowFestival }, func(value bool) {
-							cx.PlayHaptic(core.HapticSelection)
-							call(map[string]any{"type": "show-festival", "value": value}, nil)
-						}),
-					},
-				},
-			},
-		}
-	})
 }
 
 func editorScreen(cx *core.Scope, current *editorState, call func(map[string]any, func(*appState, string)), cancel func(), message *core.Signal[string]) core.Node {
@@ -933,11 +848,17 @@ func editorScreen(cx *core.Scope, current *editorState, call func(map[string]any
 				iconNode(svgBell, 18, muted),
 				core.View{
 					Style:    core.Style{FlexGrow: 1},
-					Children: []core.Node{core.Text{Content: "到时提醒", Style: core.Style{FontSize: 15, FontWeight: core.FontWeightSemibold, Color: ink}}},
+					Children: []core.Node{label("提醒", 15, true, ink)},
 				},
-				toggleSwitch("到时提醒", "reminder-switch", current.Reminder.Get, current.Reminder.Set),
+				toggleSwitch("提醒", "reminder-switch", current.Reminder.Get, current.Reminder.Set),
 			},
 		},
+		core.Dynamic(func(*core.Scope) core.Node {
+			if !current.Reminder.Get() {
+				return core.View{}
+			}
+			return choiceButtons(leadOptions, current.ReminderLead.Get(), current.ReminderLead.Set)
+		}),
 		fieldLabel("备注"),
 		core.Input{
 			TestID:      "task-note",
@@ -961,7 +882,6 @@ func editorScreen(cx *core.Scope, current *editorState, call func(map[string]any
 			Label:    "保存",
 			Disabled: func() bool { return strings.TrimSpace(current.Title.Get()) == "" },
 			OnPress: func(core.PressEvent) {
-				cx.PlayHaptic(core.HapticSuccess)
 				call(map[string]any{
 					"type":     "save",
 					"id":       current.ID,
@@ -971,7 +891,13 @@ func editorScreen(cx *core.Scope, current *editorState, call func(map[string]any
 					"category": current.Category.Get(),
 					"done":     current.Done.Get(),
 					"reminder": current.Reminder.Get(),
-				}, func(*appState, string) { cancel() })
+					"reminderLead": current.ReminderLead.Get(),
+				}, func(_ *appState, warning string) {
+					if warning == "" {
+						cx.PlayHaptic(core.HapticSuccess)
+						cancel()
+					}
+				})
 			},
 			Style: core.Style{
 				Width:          core.Pct(100),
@@ -987,22 +913,29 @@ func editorScreen(cx *core.Scope, current *editorState, call func(map[string]any
 		},
 	}
 	if current.ID != "" {
-		fields = append(fields, base.Button{
-			Label: "删除待办",
-			OnPress: func(core.PressEvent) {
-				cx.PlayHaptic(core.HapticWarning)
-				call(map[string]any{"type": "delete", "id": current.ID}, func(*appState, string) { cancel() })
-			},
-			Style: core.Style{
-				Width:          core.Pct(100),
-				Height:         core.Pt(46),
-				Background:     core.RGB(0xfff1f2),
-				CornerRadius:   15,
-				AlignItems:     core.AlignCenter,
-				JustifyContent: core.JustifyCenter,
-			},
-			Children: []core.Node{label("删除待办", 15, true, dangerRed)},
-		})
+		confirming := core.NewSignal(cx, false)
+		remove := func() {
+			cx.PlayHaptic(core.HapticWarning)
+			call(map[string]any{"type": "delete", "id": current.ID}, func(*appState, string) { cancel() })
+		}
+		fields = append(fields, core.Dynamic(func(*core.Scope) core.Node {
+			if confirming.Get() {
+				return core.View{Style: core.Style{Direction: core.Column, Background: paper, CornerRadius: 14, Padding: core.All(12), Gap: 8}, Children: []core.Node{
+					label("删除后无法恢复，确定删除这条待办？", 14, true, ink),
+					core.View{Style: core.Style{Direction: core.Row, JustifyContent: core.JustifyCenter, Gap: 28}, Children: []core.Node{
+						textButton("保留", func() { confirming.Set(false) }, muted),
+						textButton("确认删除", remove, dangerRed),
+					}},
+				}}
+			}
+			return textButton("删除待办", func() {
+				if current.ConfirmDelete {
+					confirming.Set(true)
+				} else {
+					remove()
+				}
+			}, dangerRed)
+		}))
 	}
 	return core.View{
 		Style: core.Style{
@@ -1260,7 +1193,7 @@ func floatingBottomBar(cx *core.Scope, tab *core.Signal[string], openNew func(ti
 							if tab.Get() != "calendar" {
 								date = time.Now()
 							}
-							openNew(defaultDate(date))
+							openNew(date)
 						},
 						Style: core.Style{
 							Width:          core.Pt(54),
@@ -1509,7 +1442,7 @@ func statCard(title, value string, background, color core.Color) core.Node {
 	}
 }
 
-func emptyTaskState(add func()) core.Node {
+func emptyTaskState(state *core.Signal[*appState], add func()) core.Node {
 	return core.View{
 		Style: core.Style{
 			Direction:  core.Column,
@@ -1518,7 +1451,12 @@ func emptyTaskState(add func()) core.Node {
 			Padding:    core.Symmetric(32, 20),
 		},
 		Children: []core.Node{
-			label("还没有待办事项", 15, true, muted),
+			core.Dynamic(func(*core.Scope) core.Node {
+				if s := state.Get(); s.HideCompleted && len(s.Items) > 0 {
+					return label("全部完成 · 已隐藏完成项", 15, true, muted)
+				}
+				return label("还没有待办事项", 15, true, muted)
+			}),
 			base.Button{
 				Label:   "添加待办",
 				OnPress: func(core.PressEvent) { add() },
@@ -1594,8 +1532,18 @@ func inputStyle() core.Style {
 	}
 }
 
-func defaultDate(day time.Time) time.Time {
-	now := time.Now()
+func (s *appState) newTaskDate(day, now time.Time) time.Time {
+	switch s.DefaultDate {
+	case "today":
+		day = now
+	case "tomorrow":
+		day = now.AddDate(0, 0, 1)
+	case "selected":
+		day = s.selected()
+	}
+	if s.DefaultTime >= 0 {
+		return time.Date(day.Year(), day.Month(), day.Day(), s.DefaultTime/60, s.DefaultTime%60, 0, 0, day.Location())
+	}
 	if day.Year() == now.Year() && day.YearDay() == now.YearDay() {
 		return now.Truncate(time.Hour).Add(time.Hour)
 	}

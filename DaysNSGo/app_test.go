@@ -371,6 +371,20 @@ func testHost(t *testing.T, state *appState) *core.Host {
 					state.Items[i].Done = !state.Items[i].Done
 				}
 			}
+		case "preference":
+			switch payload["key"] {
+			case "sundayFirst":
+				state.SundayFirst = payload["value"].(bool)
+			case "hideAdjacent":
+				state.HideAdjacent = payload["value"].(bool)
+			}
+		case "delete":
+			for i, item := range state.Items {
+				if item.ID == payload["id"] {
+					state.Items = append(state.Items[:i], state.Items[i+1:]...)
+					break
+				}
+			}
 		case "show-lunar":
 			state.ShowLunar = payload["value"].(bool)
 		case "show-festival":

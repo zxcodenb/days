@@ -131,7 +131,8 @@ final class TodoStore {
         let todayStart = DayCalc.startOfDay(now)
 
         // 同步全部已有待办日期摘要，桌面小组件翻到任意月份都能直接渲染待办方牌
-        let grouped = Dictionary(grouping: items) { calendar.startOfDay(for: $0.date) }
+        let hideCompleted = UserDefaults.standard.bool(forKey: "days.hideCompleted")
+        let grouped = Dictionary(grouping: items.lazy.filter { !hideCompleted || !$0.isDone }) { calendar.startOfDay(for: $0.date) }
         var summaries: [String: WidgetDaySummary] = [:]
         summaries.reserveCapacity(grouped.count)
         for (day, dayItems) in grouped {
@@ -145,7 +146,7 @@ final class TodoStore {
             )
         }
 
-        let todayPreviews = self.items(on: todayStart).prefix(3).map { item in
+        let todayPreviews = (grouped[todayStart] ?? []).sorted(by: TodoItem.displaySort).prefix(3).map { item in
             WidgetTodoPreview(
                 id: item.id.uuidString,
                 title: item.title,
@@ -158,6 +159,7 @@ final class TodoStore {
         WidgetSync.save(WidgetSnapshot(
             showLunar: lunarEnabled,
             showFestival: festivalEnabled,
+            display: .current,
             daySummaries: summaries,
             todayItems: todayPreviews
         ))

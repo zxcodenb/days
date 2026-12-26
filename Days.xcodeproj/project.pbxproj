@@ -98,6 +98,7 @@
 			inputPaths = (
 				"$(SRCROOT)/DaysNSGo/app.go",
 				"$(SRCROOT)/DaysNSGo/app_state.go",
+				"$(SRCROOT)/DaysNSGo/settings.go",
 				"$(SRCROOT)/DaysNSGo/calendar_card.go",
 				"$(SRCROOT)/DaysNSGo/icons.go",
 				"$(SRCROOT)/DaysNSGo/go.mod",

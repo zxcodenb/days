@@ -22,10 +22,12 @@ struct WidgetTodoPreview: Codable, Equatable, Identifiable {
 struct WidgetSnapshot: Codable, Equatable {
     var showLunar: Bool = true
     var showFestival: Bool = true
+    var display: CalendarDisplay
     var daySummaries: [String: WidgetDaySummary] = [:]
     var todayItems: [WidgetTodoPreview] = []
 
-    init(showLunar: Bool = true, showFestival: Bool = true, daySummaries: [String: WidgetDaySummary] = [:], todayItems: [WidgetTodoPreview] = []) {
+    init(showLunar: Bool = true, showFestival: Bool = true, display: CalendarDisplay = CalendarDisplay(), daySummaries: [String: WidgetDaySummary] = [:], todayItems: [WidgetTodoPreview] = []) {
+        self.display = display
         self.showLunar = showLunar
         self.showFestival = showFestival
         self.daySummaries = daySummaries
@@ -36,6 +38,7 @@ struct WidgetSnapshot: Codable, Equatable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         showLunar = try container.decodeIfPresent(Bool.self, forKey: .showLunar) ?? true
         showFestival = try container.decodeIfPresent(Bool.self, forKey: .showFestival) ?? true
+        display = try container.decodeIfPresent(CalendarDisplay.self, forKey: .display) ?? CalendarDisplay()
         daySummaries = try container.decodeIfPresent([String: WidgetDaySummary].self, forKey: .daySummaries) ?? [:]
         todayItems = try container.decodeIfPresent([WidgetTodoPreview].self, forKey: .todayItems) ?? []
     }

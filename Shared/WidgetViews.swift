@@ -24,7 +24,13 @@ private enum WidgetPalette {
     static let ink = Color(hex: 0x111216)
     static let muted = Color(hex: 0x7b7e86)
     static let mutedLight = Color(hex: 0x9ea1aa)
-    static let weekendInk = Color(hex: 0x6c707a)
+    static func weekendInk(_ style: CalendarDisplay.Weekend) -> Color {
+        switch style {
+        case .muted: return Color(hex: 0x555b66)
+        case .normal: return ink
+        case .blue: return accent
+        }
+    }
     static let faintInk = Color(hex: 0xc8cad0)
     static let paper = Color.white
     static let accent = Color(hex: 0x356bf2)
@@ -267,7 +273,7 @@ struct LargeDeskCalendarWidget: View {
         let month = DayCalc.startOfMonth(displayedMonth)
         let isCurrentMonth = cal.isDate(month, equalTo: day, toGranularity: .month)
         let todayInfo = ChineseCalendar.info(on: day)
-        let cells = DayCalc.gridDays(for: month)
+        let cells = DayCalc.gridDays(for: month, sundayFirst: snapshot.display.sundayFirst)
         let rowCount = max(5, cells.count / 7)
         let isSixRows = rowCount >= 6
         let currentMonthDays = cells.filter { cal.isDate($0, equalTo: month, toGranularity: .month) }
@@ -328,7 +334,7 @@ struct LargeDeskCalendarWidget: View {
 
                 // 星期表头
                 HStack(spacing: 2) {
-                    ForEach(["一", "二", "三", "四", "五", "六", "日"], id: \.self) { w in
+                    ForEach(snapshot.display.weekdays, id: \.self) { w in
                         Text(w)
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(WidgetPalette.mutedLight)
@@ -359,6 +365,7 @@ struct LargeDeskCalendarWidget: View {
                                         summary: summary,
                                         showLunar: snapshot.showLunar,
                                         showFestival: snapshot.showFestival,
+                                        display: snapshot.display,
                                         compactRow: isSixRows
                                     )
                                 }
@@ -388,6 +395,7 @@ private struct LargeCalendarDayCell: View {
     let summary: WidgetDaySummary?
     let showLunar: Bool
     let showFestival: Bool
+    let display: CalendarDisplay
     let compactRow: Bool
 
     private let cal = DayCalc.calendar
@@ -396,7 +404,9 @@ private struct LargeCalendarDayCell: View {
         let dayNum = cal.component(.day, from: date)
         let badge = inMonth ? info.badge : nil
 
-        if inMonth, let summary {
+        if !inMonth && display.hideAdjacent {
+            Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if inMonth, let summary {
             let tileSize: CGFloat = compactRow ? 27 : 30
             let iconSize: CGFloat = compactRow ? 12.5 : 14
             let grad = WidgetCategoryStyle.gradient(for: summary.category)
@@ -466,7 +476,7 @@ private struct LargeCalendarDayCell: View {
                 if !inMonth { return WidgetPalette.faintInk }
                 if isToday { return WidgetPalette.paper }
                 if isWork { return WidgetPalette.ink }
-                if isWeekend { return WidgetPalette.weekendInk }
+                if isWeekend && !isOff { return WidgetPalette.weekendInk(display.weekend) }
                 return WidgetPalette.ink
             }()
             let numWeight: Font.Weight = {
@@ -606,7 +616,7 @@ struct MediumDeskCalendarWidget: View {
                     CompactDeskMonthGrid(
                         month: month,
                         today: day,
-                        summaries: snapshot.daySummaries,
+                        snapshot: snapshot,
                         showCornerText: true
                     )
                 }
@@ -730,7 +740,7 @@ struct SmallDeskCalendarWidget: View {
                 CompactDeskMonthGrid(
                     month: month,
                     today: day,
-                    summaries: snapshot.daySummaries,
+                    snapshot: snapshot,
                     showCornerText: false
                 )
             }
@@ -748,13 +758,13 @@ struct SmallDeskCalendarWidget: View {
 private struct CompactDeskMonthGrid: View {
     let month: Date
     let today: Date
-    let summaries: [String: WidgetDaySummary]
+    let snapshot: WidgetSnapshot
     let showCornerText: Bool
 
     private let cal = DayCalc.calendar
 
     var body: some View {
-        let cells = DayCalc.gridDays(for: month)
+        let cells = DayCalc.gridDays(for: month, sundayFirst: snapshot.display.sundayFirst)
         let rowCount = max(1, cells.count / 7)
         let currentMonthDays = cells.filter { cal.isDate($0, equalTo: month, toGranularity: .month) }
         let infos = Dictionary(uniqueKeysWithValues: currentMonthDays.map { d -> (String, DayCalendarInfo) in
@@ -764,7 +774,7 @@ private struct CompactDeskMonthGrid: View {
 
         VStack(spacing: 1.5) {
             HStack(spacing: 1) {
-                ForEach(["一", "二", "三", "四", "五", "六", "日"], id: \.self) { w in
+                ForEach(snapshot.display.weekdays, id: \.self) { w in
                     Text(w)
                         .font(.system(size: showCornerText ? 7.5 : 7, weight: .medium))
                         .foregroundStyle(WidgetPalette.mutedLight)
@@ -784,7 +794,7 @@ private struct CompactDeskMonthGrid: View {
                                 let key = WidgetSync.dayKey(for: start)
                                 let info = inMonth ? (infos[key] ?? DayCalendarInfo()) : DayCalendarInfo()
                                 let isToday = inMonth && cal.isDate(start, inSameDayAs: today)
-                                let summary = inMonth ? summaries[key] : nil
+                                let summary = inMonth ? snapshot.daySummaries[key] : nil
                                 let badge = inMonth ? info.badge : nil
                                 let isOff = badge == "休"
                                 let isWork = badge == "班"
@@ -795,7 +805,7 @@ private struct CompactDeskMonthGrid: View {
                                     if isToday { return WidgetPalette.paper }
                                     if !inMonth { return WidgetPalette.faintInk }
                                     if isWork { return WidgetPalette.ink }
-                                    if isWeekend { return WidgetPalette.weekendInk }
+                                    if isWeekend && !isOff { return WidgetPalette.weekendInk(snapshot.display.weekend) }
                                     return WidgetPalette.ink
                                 }()
 
@@ -816,7 +826,7 @@ private struct CompactDeskMonthGrid: View {
                                             )
                                     }
 
-                                    Text(verbatim: "\(cal.component(.day, from: cellDate))")
+                                    Text(verbatim: !inMonth && snapshot.display.hideAdjacent ? "" : "\(cal.component(.day, from: cellDate))")
                                         .font(.system(size: showCornerText ? 8.5 : 8, weight: (isToday || isWork) ? .bold : .medium, design: .rounded))
                                         .monospacedDigit()
                                         .foregroundStyle(numColor)

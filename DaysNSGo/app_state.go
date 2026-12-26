@@ -69,7 +69,7 @@ func parseState(value any) *appState {
 			raw = text
 		}
 	}
-	state := appState{ShowFestival: true}
+	state := appState{ShowFestival: true, DefaultTime: -1, ConfirmDelete: true}
 	if raw != "" && json.Unmarshal([]byte(raw), &state) == nil && state.Month > 0 {
 		if state.LunarByDay == nil {
 			state.LunarByDay = map[string]string{}
@@ -95,6 +95,8 @@ func parseState(value any) *appState {
 		Month:             float64(start.Unix()),
 		SelectedDay:       float64(time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).Unix()),
 		ShowLunar:         true,
+		DefaultTime:       -1,
+		ConfirmDelete:     true,
 		ShowFestival:      true,
 		LunarByDay:        map[string]string{},
 		HolidayByDay:      map[string]string{},
@@ -104,8 +106,13 @@ func parseState(value any) *appState {
 	}
 }
 
-func listEntries(items []task) []listEntry {
-	ordered := append([]task(nil), items...)
+func (s *appState) listEntries() []listEntry {
+	ordered := make([]task, 0, len(s.Items))
+	for _, item := range s.Items {
+		if !s.HideCompleted || !item.Done {
+			ordered = append(ordered, item)
+		}
+	}
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].Date < ordered[j].Date })
 	entries := make([]listEntry, 0, len(ordered)*2)
 	for start := 0; start < len(ordered); {
@@ -140,6 +147,9 @@ func (s *appState) selected() time.Time {
 func (s *appState) dayItems(day time.Time) []task {
 	items := make([]task, 0)
 	for _, item := range s.Items {
+		if s.HideCompleted && item.Done {
+			continue
+		}
 		date := time.Unix(int64(item.Date), 0).In(day.Location())
 		if date.Year() == day.Year() && date.YearDay() == day.YearDay() {
 			items = append(items, item)
@@ -148,31 +158,30 @@ func (s *appState) dayItems(day time.Time) []task {
 	return items
 }
 
-func (s *appState) monthItemsFor(month time.Time) []task {
-	items := make([]task, 0)
+func (s *appState) monthItems() []task {
+	month := s.month()
+	var items []task
 	for _, item := range s.Items {
-		date := time.Unix(int64(item.Date), 0).In(month.Location())
-		if date.Year() == month.Year() && date.Month() == month.Month() {
+		if (!s.HideCompleted || !item.Done) && sameMonth(time.Unix(int64(item.Date), 0).In(month.Location()), month) {
 			items = append(items, item)
 		}
 	}
 	return items
 }
 
-func (s *appState) monthItems() []task {
-	return s.monthItemsFor(s.month())
-}
-
+// 隐藏完成项只影响展示，进度仍统计全部待办。
 func (s *appState) monthPendingAndDone(month time.Time) (pending, done, total int) {
-	items := s.monthItemsFor(month)
-	for _, item := range items {
+	for _, item := range s.Items {
+		if !sameMonth(time.Unix(int64(item.Date), 0).In(month.Location()), month) {
+			continue
+		}
 		if item.Done {
 			done++
 		} else {
 			pending++
 		}
 	}
-	return pending, done, len(items)
+	return pending, done, pending + done
 }
 
 // daySummaryOn 汇总某天的待办：主分类优先取未完成事项（按时间最早），并判断是否全部完成。
