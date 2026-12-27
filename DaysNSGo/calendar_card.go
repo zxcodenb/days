@@ -9,197 +9,134 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-// calendarDeck 管理台历纸页的 3D 翻页与跟手拖拽状态。
+// progress 从平铺 (0) 到卷过装订环 (1)，下拉时沿同一路径反向播放。
 type calendarDeck struct {
-	flipProgress *core.AnimatedValue // 0 = 平面静止，1 = 完整翻过顶部装订环
-	flipDir      *core.Signal[int]   // 0 = 静止，+1 = 向上翻去下月，-1 = 向下翻回上月
-	leavingMonth *core.Signal[time.Time]
-	dragging     bool
-	dragDir      int
-	lastProgress float64
-	animRun      *core.AnimationRun
+	progress *core.AnimatedValue
+	flip     *core.Signal[calendarFlip]
+	dragDir  int
+	run      *core.AnimationRun
+}
+
+type calendarFlip struct {
+	from time.Time
+	dir  int
 }
 
 func newCalendarDeck(cx *core.Scope) *calendarDeck {
 	return &calendarDeck{
-		flipProgress: core.NewAnimatedValue(cx, 0),
-		flipDir:      core.NewSignal(cx, 0),
-		leavingMonth: core.NewSignal(cx, time.Time{}),
+		progress: core.NewAnimatedValue(cx, 0),
+		flip:     core.NewSignal(cx, calendarFlip{}),
 	}
 }
 
-func (d *calendarDeck) stopAnim() {
-	if d.animRun != nil {
-		d.animRun.Stop()
-		d.animRun = nil
+func (d *calendarDeck) stop() {
+	if d.run != nil {
+		d.run.Stop()
+		d.run = nil
 	}
 }
 
-// startFlip 在宿主已提交新月份之后，启动从 oldMonth 到当前月的 3D 台历翻页动画。
-func (d *calendarDeck) startFlip(cx *core.Scope, oldMonth time.Time, delta int, fromProgress float64) {
-	if delta == 0 {
+func (d *calendarDeck) settle(cx *core.Scope, target, velocity float64) {
+	d.run = cx.StartAnimation(core.Spring(d.progress, target, core.SpringConfig{
+		Stiffness: 220,
+		Damping:   26,
+		Velocity:  velocity,
+	}), func(finished bool) {
+		if finished {
+			d.flip.Set(calendarFlip{})
+		}
+	})
+}
+
+func (d *calendarDeck) startFlip(cx *core.Scope, from time.Time, dir int, progress, velocity float64) {
+	d.stop()
+	cx.PlayHaptic(core.HapticLight)
+	if cx.Env().ReduceMotion() {
+		d.flip.Set(calendarFlip{})
 		return
 	}
-	d.stopAnim()
-	cx.PlayHaptic(core.HapticLight)
+	_, target := calendarFlipEnds(dir)
+	d.progress.Set(progress)
+	d.flip.Set(calendarFlip{from: from, dir: dir})
+	d.settle(cx, target, velocity)
+}
 
-	d.leavingMonth.Set(oldMonth)
-	d.flipDir.Set(delta)
+func calendarFlipEnds(dir int) (rest, target float64) {
+	if dir < 0 {
+		return 1, 0
+	}
+	return 0, 1
+}
 
-	if delta > 0 {
-		start := clampFloat(fromProgress, 0, 0.92)
-		d.flipProgress.Set(start)
-		dur := time.Duration(math.Max(180, (1.0-start)*460)) * time.Millisecond
-		d.animRun = cx.StartAnimation(core.Timing(d.flipProgress, 1, core.TimingConfig{
-			Duration: dur,
-			Easing:   core.BezierEasing(core.Curve{X1: 0.22, Y1: 0.68, X2: 0.25, Y2: 1.0}),
-		}), func(finished bool) {
-			if finished {
-				d.flipDir.Set(0)
-				d.leavingMonth.Set(time.Time{})
-				d.flipProgress.Set(0)
-			}
-		})
-	} else {
-		start := clampFloat(fromProgress, 0.08, 1.0)
-		d.flipProgress.Set(start)
-		dur := time.Duration(math.Max(200, start*440)) * time.Millisecond
-		d.animRun = cx.StartAnimation(core.Timing(d.flipProgress, 0, core.TimingConfig{
-			Duration: dur,
-			Easing:   core.BezierEasing(core.Curve{X1: 0.18, Y1: 0.78, X2: 0.22, Y2: 1.0}),
-		}), func(finished bool) {
-			if finished {
-				d.flipDir.Set(0)
-				d.leavingMonth.Set(time.Time{})
-				d.flipProgress.Set(0)
-			}
-		})
+func (d *calendarDeck) pan(cx *core.Scope, month time.Time, event core.PanEvent, shift func(int, float64, float64)) {
+	y, x := float64(event.Translation.Y), float64(event.Translation.X)
+	if event.Phase == core.GestureBegan {
+		d.dragDir = 0
+		return
+	}
+	if event.Phase != core.GestureChanged && event.Phase != core.GestureEnded && event.Phase != core.GestureCancelled {
+		return
+	}
+	if d.dragDir == 0 {
+		if event.Phase == core.GestureCancelled || math.Abs(y) < 6 || math.Abs(y) <= math.Abs(x) {
+			return
+		}
+		d.dragDir = 1
+		if y > 0 {
+			d.dragDir = -1
+		}
+		if event.Phase == core.GestureChanged && !cx.Env().ReduceMotion() {
+			d.stop()
+			d.flip.Set(calendarFlip{from: month, dir: d.dragDir})
+		}
+	}
+
+	dir := d.dragDir
+	rest, target := calendarFlipEnds(dir)
+	distance := max(0, -y*float64(dir))
+	// 拉得越远，阻力越大；始终留一段行程给松手后的回弹。
+	const dragRange = 108.0
+	progress := rest + (target-rest)*0.90*distance/(distance+dragRange)
+	if event.Phase == core.GestureChanged {
+		if !cx.Env().ReduceMotion() {
+			d.progress.Set(progress)
+		}
+		return
+	}
+
+	d.dragDir = 0
+	forwardSpeed := -float64(event.Velocity.Y) * float64(dir)
+	velocity := (target - rest) * 0.90 * dragRange * forwardSpeed / math.Pow(distance+dragRange, 2)
+	if !cx.Env().ReduceMotion() && d.flip.Get() == (calendarFlip{from: month, dir: dir}) {
+		// 系统取消时，保留最后一次拖动的位置再回弹。
+		if event.Phase == core.GestureEnded {
+			d.progress.Set(progress)
+		}
+		// 若宿主未能提交新月份，预览页仍能自行回到原位。
+		d.settle(cx, rest, 0)
+	}
+	const commitDistance = 52.0
+	if event.Phase == core.GestureEnded && (distance >= commitDistance || (distance >= 18 && forwardSpeed >= 520)) {
+		shift(dir, progress, clampFloat(velocity, -3, 3))
 	}
 }
 
-// calendarCard 渲染带金属螺旋装订环、多层堆叠纸边和 3D 双层翻页效果的台历卡片。
-// 外层保持稳定挂载以承载跟手 Pan 手势，内部通过 core.Dynamic 局部刷新翻页状态。
+// 外层稳定承载手势；卷动期间只渲染两个月份，每周的内容只绘制一次。
 func calendarCard(
 	cx *core.Scope,
 	stateSig *core.Signal[*appState],
 	deck *calendarDeck,
-	onShiftMonth func(delta int, fromProgress float64),
+	onShiftMonth func(delta int, progress, velocity float64),
 	onSelectDay func(day time.Time),
 	onOpenPicker func(),
 ) core.Node {
-	topOrigin := core.ObjectPosition{
-		X: core.PositionAxis{Offset: core.Pct(50)},
-		Y: core.PositionAxis{Offset: core.Pct(0)},
-	}
-
-	// 绕顶部装订环翻折角度：0°(平躺) -> 172°(向上翻过顶部装订环)
-	flipAngle := core.Interpolate(deck.flipProgress, core.Interpolation{
-		Input:       []float64{0, 1},
-		Output:      []float64{0, 172},
-		Extrapolate: core.ExtrapolateClamp,
-	})
-	// 翻过 90° 后的洁白纸背：在 0.44~0.54 显现，0.80~1.0 在顶部装订环上方柔和收拢淡出
-	backOpacity := core.Interpolate(deck.flipProgress, core.Interpolation{
-		Input:       []float64{0, 0.44, 0.54, 0.80, 1.0},
-		Output:      []float64{0, 0, 0.98, 0.92, 0},
-		Extrapolate: core.ExtrapolateClamp,
-	})
-	// 底层纸页在顶页掀起时随光线透入逐渐消退的遮挡投影
-	castShadowOpacity := core.Interpolate(deck.flipProgress, core.Interpolation{
-		Input:       []float64{0, 0.15, 0.65, 1.0},
-		Output:      []float64{0.18, 0.24, 0.08, 0},
-		Extrapolate: core.ExtrapolateClamp,
-	})
-
 	return core.View{
 		TestID: "calendar-card",
 		Responder: &core.Responder{
 			Claims: []core.TouchClaim{{OnPan: true}},
 		},
 		OnPan: func(event core.PanEvent) {
-			switch event.Phase {
-			case core.GestureBegan:
-				deck.stopAnim()
-				deck.dragging = true
-				deck.dragDir = 0
-				deck.lastProgress = 0
-			case core.GestureChanged:
-				if !deck.dragging {
-					return
-				}
-				ty := float64(event.Translation.Y)
-				tx := float64(event.Translation.X)
-				if math.Abs(ty) < 6 && deck.dragDir == 0 {
-					return
-				}
-				if deck.dragDir == 0 {
-					if math.Abs(ty) <= math.Abs(tx) {
-						return
-					}
-					if ty < 0 {
-						deck.dragDir = 1
-					} else {
-						deck.dragDir = -1
-					}
-					deck.leavingMonth.Set(time.Time{})
-					deck.flipDir.Set(deck.dragDir)
-				}
-				if deck.dragDir > 0 {
-					p := clampFloat(-ty/220.0, 0, 0.88)
-					deck.lastProgress = p
-					deck.flipProgress.Set(p)
-				} else {
-					p := clampFloat(1.0-ty/220.0, 0.12, 1.0)
-					deck.lastProgress = p
-					deck.flipProgress.Set(p)
-				}
-			case core.GestureEnded, core.GestureCancelled:
-				ty := float64(event.Translation.Y)
-				tx := float64(event.Translation.X)
-				dir := deck.dragDir
-				progress := deck.lastProgress
-				deck.dragging = false
-				deck.dragDir = 0
-
-				// 兼容一次性合成的 Pan 手势（例如 nsgotest.Pan）
-				if dir == 0 && event.Phase == core.GestureEnded && math.Abs(ty) > 50 && math.Abs(ty) > math.Abs(tx) {
-					if ty < 0 {
-						onShiftMonth(1, 0)
-					} else {
-						onShiftMonth(-1, 1)
-					}
-					return
-				}
-				if dir == 0 {
-					return
-				}
-				committed := false
-				if event.Phase == core.GestureEnded {
-					if dir > 0 && (ty < -52 || progress > 0.28) {
-						committed = true
-						onShiftMonth(1, progress)
-					} else if dir < 0 && (ty > 52 || progress < 0.72) {
-						committed = true
-						onShiftMonth(-1, progress)
-					}
-				}
-				if !committed {
-					target := 0.0
-					if dir < 0 {
-						target = 1.0
-					}
-					deck.animRun = cx.StartAnimation(core.Spring(deck.flipProgress, target, core.SpringConfig{
-						Stiffness: 280,
-						Damping:   26,
-					}), func(finished bool) {
-						if finished {
-							deck.flipDir.Set(0)
-							deck.leavingMonth.Set(time.Time{})
-							deck.flipProgress.Set(0)
-						}
-					})
-				}
-			}
+			deck.pan(cx, stateSig.Get().month(), event, onShiftMonth)
 		},
 		Style: core.Style{
 			Position: core.Relative,
@@ -240,137 +177,24 @@ func calendarCard(
 					PointerEvents: core.PointerEventsNone,
 				},
 			},
-			// 3D 透视纸页容器（内部局部 Dynamic 响应月份与翻页状态）
 			core.Dynamic(func(*core.Scope) core.Node {
 				state := stateSig.Get()
-				currentMonth := state.month()
-				selected := state.selected()
-				dir := deck.flipDir.Get()
-				leaving := deck.leavingMonth.Get()
-
-				var baseMonth, topMonth time.Time
-				hasFlip := dir != 0
-				if !hasFlip {
-					topMonth = currentMonth
-				} else if dir > 0 {
-					if leaving.IsZero() {
-						topMonth = currentMonth
-						baseMonth = currentMonth.AddDate(0, 1, 0)
-					} else {
-						topMonth = leaving
-						baseMonth = currentMonth
+				month := state.month()
+				flip := deck.flip.Get()
+				face := func(m time.Time, motion *calendarDeck) core.Node {
+					return calendarPaperFace(state, m, state.selected(), sameMonth(m, month), motion, onSelectDay, onOpenPicker)
+				}
+				_, rows := calendarWeeks(state, month)
+				if flip.dir != 0 && !cx.Env().ReduceMotion() {
+					top, base := flip.from, flip.from.AddDate(0, flip.dir, 0)
+					if flip.dir < 0 {
+						top, base = base, top
 					}
-				} else {
-					if leaving.IsZero() {
-						baseMonth = currentMonth
-						topMonth = currentMonth.AddDate(0, -1, 0)
-					} else {
-						baseMonth = leaving
-						topMonth = currentMonth
+					if sameMonth(month, top) || sameMonth(month, base) {
+						return calendarPaperSurface(rows, face(base, nil), face(top, deck))
 					}
 				}
-
-				baseIsPrimary := hasFlip && dir > 0 && !leaving.IsZero()
-				topIsPrimary := !baseIsPrimary
-
-				activeSheet := calendarPaperFace(state, topMonth, selected, topIsPrimary, onSelectDay, onOpenPicker)
-
-				var pages []core.Node
-				if hasFlip {
-					// 1. 底层静态纸页（完整展示目标月）
-					pages = append(pages, core.View{
-						Style: core.Style{Width: core.Pct(100)},
-						Children: []core.Node{
-							calendarPaperFace(state, baseMonth, selected, baseIsPrimary, onSelectDay, onOpenPicker),
-							// 顶部掀页投射到下层纸面的动态柔和阴影
-							core.View{
-								Style: core.Style{
-									Position:      core.Absolute,
-									Top:           core.Pt(0),
-									Left:          core.Pt(0),
-									Right:         core.Pt(0),
-									Height:        core.Pt(110),
-									CornerRadius:  22,
-									PointerEvents: core.PointerEventsNone,
-									Gradients: []core.Gradient{{
-										Kind:  core.GradientLinear,
-										Angle: 180,
-										Stops: []core.ColorStop{
-											{Color: core.RGBA(0x0f141e, 0.22), At: core.Pct(0)},
-											{Color: core.RGBA(0x0f141e, 0.06), At: core.Pct(45)},
-											{Color: core.RGBA(0x0f141e, 0.0), At: core.Pct(100)},
-										},
-									}},
-									Animated: &core.AnimatedStyle{Opacity: castShadowOpacity},
-								},
-							},
-						},
-					})
-
-					// 2. 顶层翻折纸页（正面，BackfaceHidden 翻过 90° 自动隐藏）
-					pages = append(pages, core.View{
-						Style: core.Style{
-							Position:        core.Absolute,
-							Top:             core.Pt(0),
-							Left:            core.Pt(0),
-							Right:           core.Pt(0),
-							Bottom:          core.Pt(0),
-							ZIndex:          3,
-							TransformOrigin: topOrigin,
-							BackfaceHidden:  true,
-							PointerEvents:   core.PointerEventsNone,
-							Animated:        &core.AnimatedStyle{RotateX: flipAngle},
-						},
-						Children: []core.Node{activeSheet},
-					})
-
-					// 3. 顶层翻折纸页的洁白纸背（翻过 90° 后沿同一转轴展现在铁环上方，带折痕柔光渐变）
-					pages = append(pages, core.View{
-						Style: core.Style{
-							Position:        core.Absolute,
-							Top:             core.Pt(0),
-							Left:            core.Pt(0),
-							Right:           core.Pt(0),
-							Bottom:          core.Pt(0),
-							ZIndex:          4,
-							TransformOrigin: topOrigin,
-							CornerRadius:    22,
-							Background:      core.RGB(0xfafafa),
-							BorderColor:     core.RGBA(0x000000, 0.05),
-							BorderWidth:     0.5,
-							PointerEvents:   core.PointerEventsNone,
-							Gradients: []core.Gradient{{
-								Kind:  core.GradientLinear,
-								Angle: 180,
-								Stops: []core.ColorStop{
-									{Color: core.RGB(0xe9ebef), At: core.Pct(0)},
-									{Color: core.RGB(0xf8f9fa), At: core.Pct(18)},
-									{Color: core.RGB(0xffffff), At: core.Pct(55)},
-									{Color: core.RGB(0xf2f3f6), At: core.Pct(92)},
-									{Color: core.RGB(0xe5e7ec), At: core.Pct(100)},
-								},
-							}},
-							Shadows: []core.BoxShadow{
-								{Offset: core.Point{X: 0, Y: -6}, Blur: 18, Color: core.RGBA(0x0f1423, 0.09)},
-							},
-							Animated: &core.AnimatedStyle{
-								RotateX: flipAngle,
-								Opacity: backOpacity,
-							},
-						},
-					})
-				} else {
-					pages = append(pages, activeSheet)
-				}
-
-				return core.View{
-					Style: core.Style{
-						Position:    core.Relative,
-						Perspective: 920,
-						Overflow:    core.Visible,
-					},
-					Children: pages,
-				}
+				return calendarPaperSurface(rows, face(month, nil))
 			}),
 			// 顶部 11 枚金属螺旋装订环（叠放于纸页顶部打孔之上，真实穿住纸页）
 			spiralBindingRings(),
@@ -456,19 +280,178 @@ func spiralBindingRings() core.Node {
 	}
 }
 
+const (
+	calendarRowHeight = 46
+	calendarRowGap    = 2
+	calendarHeader    = 18 + 36 + 4
+	calendarWeekdays  = 22 + 2 + 4
+	calendarFooter    = 13
+	calendarInset     = 14
+	calendarRadius    = 22
+	calendarBorder    = 0.6
+)
+
+func calendarWeeks(state *appState, month time.Time) (leading, rows int) {
+	leading = (int(month.Weekday()) + 6) % 7
+	if state.SundayFirst {
+		leading = int(month.Weekday())
+	}
+	days := time.Date(month.Year(), month.Month()+1, 0, 0, 0, 0, 0, month.Location()).Day()
+	return leading, max(5, (leading+days+6)/7)
+}
+
+func calendarPaperHeight(rows int) core.Points {
+	return calendarHeader + calendarWeekdays + core.Points(rows*(calendarRowHeight+calendarRowGap)-calendarRowGap) + calendarFooter
+}
+
+// 底纸固定铺满当前卡片，独立裁切日期内容；五周和六周切换时也不会露出纸堆间的底色。
+func calendarPaperSurface(rows int, children ...core.Node) core.Node {
+	return core.View{
+		Style: core.Style{
+			Height:       core.Pt(calendarPaperHeight(rows) + 2*calendarBorder),
+			Background:   paper,
+			CornerRadius: calendarRadius,
+			BorderColor:  core.RGBA(0x000000, 0.06),
+			BorderWidth:  calendarBorder,
+			Shadows: []core.BoxShadow{
+				{Offset: core.Point{Y: 10}, Blur: 26, Color: core.RGBA(0x0f172a, 0.075)},
+				{Offset: core.Point{Y: 2}, Blur: 6, Color: core.RGBA(0x0f172a, 0.035)},
+			},
+		},
+		Children: []core.Node{core.View{
+			Style: core.Style{
+				Position:     core.Relative,
+				FlexGrow:     1,
+				CornerRadius: calendarRadius - calendarBorder,
+				Overflow:     core.Hidden,
+			},
+			Children: children,
+		}},
+	}
+}
+
+// calendarClothFace 将页眉和各周横带投影到同一平面，相邻带共用边界。
+// 只预采样折叠轨迹；逐帧插值、变换和明暗都由平台的动画图负责。
+func calendarClothFace(d *calendarDeck, header, weekdays core.Node, rows []core.Node) core.Node {
+	const samples = 49
+	var input, edge, edgeShade [samples]float64
+	for i := range input {
+		input[i] = float64(i) / (samples - 1)
+	}
+	track := func(values []float64) core.AnimatedNode {
+		return core.Interpolate(d.progress, core.Interpolation{
+			Input: input[:], Output: values, Extrapolate: core.ExtrapolateClamp,
+		})
+	}
+	height := float64(calendarPaperHeight(len(rows)))
+	// 自由边先卷起，褶皱再向上移。
+	angleAt := func(progress, position float64) float64 {
+		t := clampFloat((1.55*progress+position-0.93)/0.58, 0, 1)
+		return (2.05 + 0.52*position) * t * t * (3 - 2*t)
+	}
+	shadeAt := func(cos float64) float64 {
+		return 0.10*(1-cos) + 0.18*(1-cos*cos)
+	}
+	for i, p := range input {
+		edgeShade[i] = shadeAt(math.Cos(angleAt(p, 0)))
+	}
+	light := func(opacity core.AnimatedNode, colorAtTop bool) core.Node {
+		top, bottom := core.RGB(0x8994a9), core.RGBA(0x8994a9, 0)
+		if !colorAtTop {
+			top, bottom = bottom, top
+		}
+		return core.View{Style: core.Style{
+			Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0),
+			Gradients: []core.Gradient{{Kind: core.GradientLinear, Angle: 180, Stops: []core.ColorStop{
+				{Color: top, At: core.Pct(0)}, {Color: bottom, At: core.Pct(100)},
+			}}},
+			Animated: &core.AnimatedStyle{Opacity: opacity},
+		}}
+	}
+	var y float64
+	bands := make([]core.Node, 0, len(rows)+2)
+	add := func(h float64, padTop core.Points, content core.Node) {
+		var scales, offsets, inkOpacity, topShade, bottomShade [samples]float64
+		last := y+h >= height
+		for i, p := range input {
+			cos := math.Cos(angleAt(p, (y+h/2)/height))
+			start, end := edge[i], edge[i]+h*cos
+			edge[i] = end
+			// 投影后再让内边搭接 1pt，避免像素取整和抗锯齿漏出下层日期。
+			bleed := min(1, (1-math.Abs(cos))*8)
+			low, high := min(start, end), max(start, end)
+			if (cos >= 0 && y > 0) || (cos < 0 && !last) {
+				low -= bleed
+			}
+			if (cos >= 0 && !last) || (cos < 0 && y > 0) {
+				high += bleed
+			}
+			scales[i] = (high - low) / h
+			offsets[i] = (low+high-h)/2 - y
+			inkOpacity[i] = clampFloat(cos*8, 0, 1)
+			shade := shadeAt(math.Cos(angleAt(p, (y+h)/height)))
+			topShade[i], bottomShade[i] = edgeShade[i], shade
+			if cos < 0 {
+				topShade[i], bottomShade[i] = shade, edgeShade[i]
+			}
+			edgeShade[i] = shade
+		}
+		bands = append(bands, core.View{
+			Style: core.Style{
+				Position: core.Absolute, Top: core.Pt(core.Points(y)), Left: core.Pt(0), Right: core.Pt(0), Height: core.Pt(core.Points(h)),
+				// 圆角只由整张纸面的剪裁提供，横带本身必须铺到两侧。
+				Overflow:   core.Hidden,
+				Background: paper,
+				Animated:   &core.AnimatedStyle{TranslateY: track(offsets[:]), ScaleY: track(scales[:])},
+			},
+			Children: []core.Node{
+				core.View{
+					Style: core.Style{
+						Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0),
+						Padding:  core.Edges{Top: padTop, Left: calendarInset, Right: calendarInset},
+						Animated: &core.AnimatedStyle{Opacity: track(inkOpacity[:])},
+					},
+					Children: []core.Node{content},
+				},
+				light(track(topShade[:]), true),
+				light(track(bottomShade[:]), false),
+			},
+		})
+		y += h
+	}
+	add(calendarHeader, 18, header)
+	add(calendarWeekdays, 0, weekdays)
+	for i, row := range rows {
+		if i == len(rows)-1 {
+			add(calendarRowHeight+calendarFooter, 0, row)
+		} else {
+			add(calendarRowHeight+calendarRowGap, 0, row)
+		}
+	}
+	return core.View{
+		Style: core.Style{
+			Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Right: core.Pt(0), Height: core.Pt(core.Points(height)),
+			ZIndex: 3, PointerEvents: core.PointerEventsNone,
+			Animated: &core.AnimatedStyle{Opacity: core.Interpolate(d.progress, core.Interpolation{
+				Input: []float64{0, 0.57, 0.91, 1}, Output: []float64{1, 1, 0, 0}, Extrapolate: core.ExtrapolateClamp,
+			})},
+		},
+		Children: bands,
+	}
+}
+
 // calendarPaperFace 渲染单张台历纸页（月份标题行、星期行、7 列严格等宽日期网格）。
 func calendarPaperFace(
 	state *appState,
 	month, selected time.Time,
 	primary bool,
+	motion *calendarDeck,
 	onSelectDay func(day time.Time),
 	onOpenPicker func(),
 ) core.Node {
 	weekdays := []string{"一", "二", "三", "四", "五", "六", "日"}
-	leading := (int(month.Weekday()) + 6) % 7
 	if state.SundayFirst {
 		weekdays = []string{"日", "一", "二", "三", "四", "五", "六"}
-		leading = int(month.Weekday())
 	}
 	weekdayNodes := make([]core.Node, 0, len(weekdays))
 	for _, wd := range weekdays {
@@ -494,11 +477,7 @@ func calendarPaperFace(
 		})
 	}
 
-	daysInMonth := time.Date(month.Year(), month.Month()+1, 0, 0, 0, 0, 0, month.Location()).Day()
-	rows := (leading + daysInMonth + 6) / 7
-	if rows < 5 {
-		rows = 5
-	}
+	leading, rows := calendarWeeks(state, month)
 	first := month.AddDate(0, 0, -leading)
 	today := time.Now()
 
@@ -509,7 +488,7 @@ func calendarPaperFace(
 			day := first.AddDate(0, 0, week*7+col)
 			inside := day.Month() == month.Month()
 			if !inside && state.HideAdjacent {
-				cells = append(cells, core.View{Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), Height: core.Pt(46)}})
+				cells = append(cells, core.View{Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), Height: core.Pt(calendarRowHeight)}})
 				continue
 			}
 			isSelected := sameDay(day, selected)
@@ -528,78 +507,54 @@ func calendarPaperFace(
 		monthTitleID = "month-title"
 	}
 
-	return core.View{
+	header := core.View{
 		Style: core.Style{
-			Direction:    core.Column,
-			Gap:          4,
-			Padding:      core.Edges{Top: 18, Right: 14, Bottom: 13, Left: 14},
-			Background:   paper,
-			CornerRadius: 22,
-			BorderColor:  core.RGBA(0x000000, 0.06),
-			BorderWidth:  0.6,
-			Shadows: []core.BoxShadow{
-				{Offset: core.Point{X: 0, Y: 10}, Blur: 26, Color: core.RGBA(0x0f172a, 0.075)},
-				{Offset: core.Point{X: 0, Y: 2}, Blur: 6, Color: core.RGBA(0x0f172a, 0.035)},
-			},
+			Direction:  core.Row,
+			AlignItems: core.AlignCenter,
+			Height:     core.Pt(36),
+			Padding:    core.Symmetric(0, 4),
 		},
-		Children: []core.Node{
-			// 卡片内月份页眉：左「12月 2026」（点按可跳转年月）
-			core.View{
-				Style: core.Style{
-					Direction:  core.Row,
-					AlignItems: core.AlignCenter,
-					Height:     core.Pt(36),
-					Padding:    core.Symmetric(0, 4),
+		Children: []core.Node{core.View{
+			OnPress: func(core.PressEvent) { onOpenPicker() },
+			Style: core.Style{
+				FlexGrow:   1,
+				Direction:  core.Row,
+				AlignItems: core.AlignCenter,
+				Height:     core.Pt(36),
+			},
+			Children: []core.Node{core.Text{
+				TestID: monthTitleID,
+				Style:  core.Style{FontSize: 20, LetterSpacing: -0.4},
+				Spans: []core.Span{
+					{Content: fmt.Sprintf("%d月", month.Month()), Style: core.Style{FontWeight: core.FontWeightBold, Color: ink}},
+					{Content: fmt.Sprintf(" %d", month.Year()), Style: core.Style{FontWeight: core.FontWeightMedium, Color: mutedLight}},
 				},
-				Children: []core.Node{
-					core.View{
-						OnPress: func(core.PressEvent) { onOpenPicker() },
-						Style: core.Style{
-							FlexGrow:       1,
-							Direction:      core.Row,
-							AlignItems:     core.AlignCenter,
-							JustifyContent: core.JustifyStart,
-							Height:         core.Pt(36),
-						},
-						Children: []core.Node{
-							core.Text{
-								TestID: monthTitleID,
-								Style: core.Style{
-									FontSize:      20,
-									LetterSpacing: -0.4,
-								},
-								Spans: []core.Span{
-									{
-										Content: fmt.Sprintf("%d月", month.Month()),
-										Style: core.Style{
-											FontWeight: core.FontWeightBold,
-											Color:      ink,
-										},
-									},
-									{
-										Content: fmt.Sprintf(" %d", month.Year()),
-										Style: core.Style{
-											FontWeight: core.FontWeightMedium,
-											Color:      mutedLight,
-										},
-									},
-								},
-							},
-						},
-					},
-				},
-			},
-			// 星期表头
-			core.View{
-				Style:    core.Style{Direction: core.Row, Gap: 2, Padding: core.Edges{Bottom: 2}},
-				Children: weekdayNodes,
-			},
-			// 日期网格
-			core.View{
-				Style:    core.Style{Direction: core.Column, Gap: 2},
-				Children: gridRows,
-			},
-		},
+			}},
+		}},
+	}
+	weekdayRow := core.View{
+		Style:    core.Style{Direction: core.Row, Gap: 2, Padding: core.Edges{Bottom: 2}},
+		Children: weekdayNodes,
+	}
+	if motion != nil {
+		return calendarClothFace(motion, header, weekdayRow, gridRows)
+	}
+
+	style := core.Style{
+		Direction:  core.Column,
+		Gap:        4,
+		FlexShrink: core.NoShrink,
+		Padding:    core.Edges{Top: 18, Right: calendarInset, Bottom: calendarFooter, Left: calendarInset},
+	}
+	if !primary {
+		style.PointerEvents = core.PointerEventsNone
+	}
+	return core.View{
+		Style: style,
+		Children: []core.Node{header, weekdayRow, core.View{
+			Style:    core.Style{Direction: core.Column, Gap: calendarRowGap},
+			Children: gridRows,
+		}},
 	}
 }
 
@@ -738,7 +693,7 @@ func calendarDayCell(
 			Style: core.Style{
 				FlexGrow:       1,
 				FlexBasis:      core.Pt(0),
-				Height:         core.Pt(46),
+				Height:         core.Pt(calendarRowHeight),
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
 				Position:       core.Relative,
@@ -903,7 +858,7 @@ func calendarDayCell(
 		Style: core.Style{
 			FlexGrow:       1,
 			FlexBasis:      core.Pt(0),
-			Height:         core.Pt(46),
+			Height:         core.Pt(calendarRowHeight),
 			CornerRadius:   9,
 			AlignItems:     core.AlignCenter,
 			JustifyContent: core.JustifyCenter,

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"math"
 	"testing"
 	"time"
 
@@ -32,14 +33,113 @@ func TestMonthNavigationUsesHostState(t *testing.T) {
 	}
 }
 
-func TestVerticalSwipeChangesMonth(t *testing.T) {
+func TestCalendarSwipeWithReducedMotion(t *testing.T) {
 	month := time.Date(2026, time.December, 1, 0, 0, 0, 0, time.Local)
-	host := testHost(t, &appState{Month: float64(month.Unix()), SelectedDay: float64(month.Unix()), LunarByDay: map[string]string{}, HolidayByDay: map[string]string{}})
-	app := nsgotest.Start(t, Root, nsgotest.Host(host))
-	app.Pan("id:calendar-card", core.Point{Y: -120})
-	app.Advance(time.Second)
+	host := testHost(t, &appState{Month: float64(month.Unix()), SelectedDay: float64(month.Unix())})
+	app := nsgotest.Start(t, Root, nsgotest.Host(host), nsgotest.ManualFrames(), nsgotest.Environment(core.Environment{ReduceMotion: true}))
+	app.Pan("id:calendar-card", core.Point{Y: -25}, core.Point{Y: -120})
 	if got := app.Find("id:month-title").Text; got != "1月 2027" {
 		t.Fatalf("after upward swipe title = %q, want 1月 2027", got)
+	}
+	if app.Exists("id:day-2026-12-01") {
+		t.Fatal("previous month remains after switching with reduced motion")
+	}
+}
+
+func TestCalendarUncommittedSwipesKeepMonth(t *testing.T) {
+	month := time.Date(2027, time.April, 1, 0, 0, 0, 0, time.Local)
+	state := &appState{Month: float64(month.Unix()), SelectedDay: float64(month.Unix())}
+	app := nsgotest.Start(t, Root, nsgotest.Host(testHost(t, state)), nsgotest.ManualFrames())
+	const card = "id:calendar-card"
+	initialHeight := app.Find(card).Bounds().Size.Height
+	checkMonth := func(stage string) {
+		t.Helper()
+		if got := app.Find("id:month-title").Text; got != "4月 2027" {
+			t.Fatalf("%s: month title = %q, want 4月 2027", stage, got)
+		}
+		if got := app.Find(card).Bounds().Size.Height; got != initialHeight {
+			t.Fatalf("%s: card height = %v, want %v", stage, got, initialHeight)
+		}
+	}
+
+	app.Pan(card, core.Point{X: 82, Y: -55}, core.Point{X: 125, Y: -75})
+	checkMonth("horizontal swipe")
+	app.Pan(card, core.Point{Y: -9}, core.Point{Y: -15})
+	app.Advance(time.Second)
+	checkMonth("short swipe")
+
+	finger := app.Touch(card, core.Point{X: 185, Y: 215})
+	finger.Move(core.Point{X: 185, Y: 185})
+	finger.Move(core.Point{X: 185, Y: 105})
+	checkMonth("drag towards the taller next month")
+	finger.Cancel()
+	app.Advance(time.Second)
+	checkMonth("cancelled swipe")
+
+	app.Pan(card, core.Point{Y: 105}, core.Point{Y: 8})
+	app.Advance(time.Second)
+	checkMonth("reversed swipe")
+	app.Press("id:day-2027-04-15")
+	if got, want := state.selected(), month.AddDate(0, 0, 14); !sameDay(got, want) {
+		t.Fatalf("after cancelled flips selected day = %v, want %v", got, want)
+	}
+}
+
+func TestCalendarFoldDoesNotExposeBackingBetweenBands(t *testing.T) {
+	if nsgotest.Target() != "ios_simulator" && nsgotest.Target() != "ios" {
+		t.Skip("checks composited UIKit pixels")
+	}
+
+	var ratio float64
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		ratio = float64(cx.Env().PixelRatio())
+		deck := newCalendarDeck(cx)
+		rows := []core.Node{core.View{}, core.View{}, core.View{}, core.View{}, core.View{}, core.View{}}
+		return core.View{
+			Style: core.Style{Padding: core.All(20)},
+			Children: []core.Node{
+				core.View{
+					TestID: "fold-stage",
+					Style: core.Style{
+						Position: core.Relative, Height: core.Pt(calendarPaperHeight(len(rows))),
+						Overflow: core.Hidden, Background: core.RGB(0xff0000),
+					},
+					Children: []core.Node{calendarClothFace(deck, core.View{}, core.View{}, rows)},
+				},
+				core.Text{TestID: "pull", Content: "Pull", OnPress: func(core.PressEvent) { deck.progress.Set(0.35) }},
+				core.Text{TestID: "roll", Content: "Roll", OnPress: func(core.PressEvent) { deck.progress.Set(0.55) }},
+			},
+		}
+	})
+	bounds := app.Find("id:fold-stage").Bounds()
+	pixel := func(pt core.Points) int { return int(math.Round(float64(pt) * ratio)) }
+	left, right := pixel(bounds.Origin.X), pixel(bounds.Origin.X+bounds.Size.Width)
+	top, bottom := pixel(bounds.Origin.Y), pixel(bounds.Origin.Y+bounds.Size.Height)
+	for _, phase := range []string{"pull", "roll"} {
+		app.Press("id:" + phase)
+		img := app.Capture()
+		for _, x := range []int{left + pixel(3), (left + right) / 2, right - pixel(3)} {
+			firstCloth, lastCloth, firstGap := -1, -1, -1
+			for y := top + 1; y < bottom-1; y++ {
+				r, g, _, _ := img.At(x, y).RGBA()
+				if r > g+8192 {
+					if firstCloth != -1 && firstGap == -1 {
+						firstGap = y
+					}
+				} else {
+					if firstCloth == -1 {
+						firstCloth = y
+					}
+					lastCloth = y
+				}
+			}
+			if lastCloth-firstCloth < pixel(40) || firstGap == -1 {
+				t.Fatalf("%s at x=%d: expected the fold to show cloth and reveal part of the backing", phase, x-left)
+			}
+			if firstGap < lastCloth {
+				t.Fatalf("%s at x=%d: backing leaked at row %d before the fold edge at %d", phase, x-left, firstGap-top, lastCloth-top)
+			}
+		}
 	}
 }
 

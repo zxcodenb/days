@@ -107,11 +107,14 @@ func Root(cx *core.Scope) core.Node {
 
 	// 注意：所有会触发视图重建的 signal 写入均在 CallHost 回调中完成，
 	// 避免提前销毁当前按钮的动态作用域而导致 CallHost 回复被丢弃。
-	shiftMonthAnimated := func(delta int, fromProgress float64) {
+	shiftMonthAnimated := func(delta int, progress, velocity float64) {
 		oldMonth := state.Get().month()
-		call(map[string]any{"type": "shift-month", "delta": delta}, func(*appState, string) {
+		call(map[string]any{"type": "shift-month", "delta": delta}, func(updated *appState, _ string) {
+			if sameMonth(oldMonth, updated.month()) {
+				return
+			}
 			listScope.Set("month")
-			deck.startFlip(cx, oldMonth, delta, fromProgress)
+			deck.startFlip(cx, oldMonth, delta, progress, velocity)
 		})
 	}
 
@@ -244,7 +247,7 @@ func calendarScreen(
 	heroPrev *core.Signal[int],
 	heroDir *core.Signal[int],
 	heroRoll *core.AnimatedValue,
-	onShiftMonth func(delta int, fromProgress float64),
+	onShiftMonth func(delta int, progress, velocity float64),
 	onSelectDay func(day time.Time),
 	onJumpToday func(),
 	call func(map[string]any, func(*appState, string)),
