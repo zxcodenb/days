@@ -10,13 +10,21 @@ import (
 )
 
 type task struct {
-	ID       string  `json:"id"`
-	Title    string  `json:"title"`
-	Note     string  `json:"note"`
-	Date     float64 `json:"date"`
-	Category string  `json:"category"`
-	Done     bool    `json:"done"`
-	Reminder bool    `json:"reminder"`
+	ID               string            `json:"id"`
+	Title            string            `json:"title"`
+	Note             string            `json:"note"`
+	Date             float64           `json:"date"`
+	Category         string            `json:"category"`
+	Done             bool              `json:"done"`
+	Reminder         bool              `json:"reminder"`
+	ReminderLead     int               `json:"reminderLead"`
+	SubscriptionIcon string            `json:"subscriptionIcon,omitempty"`
+	SubscriptionTerm *subscriptionTerm `json:"subscriptionTerm,omitempty"`
+}
+
+type subscriptionTerm struct {
+	Start  float64 `json:"start"`
+	Months int     `json:"months"`
 }
 
 type listEntry struct {
@@ -28,33 +36,51 @@ type listEntry struct {
 }
 
 type daySummary struct {
-	PrimaryCategory string
-	Total           int
-	Done            int
-	AllDone         bool
+	Primary       task
+	Subscriptions int
+	AllDone       bool
 }
 
 type appState struct {
-	Items             []task            `json:"items"`
-	Month             float64           `json:"month"`
-	SelectedDay       float64           `json:"selectedDay"`
-	ShowLunar         bool              `json:"showLunar"`
-	ShowFestival      bool              `json:"showFestival"`
-	LunarByDay        map[string]string `json:"lunarByDay"`
-	HolidayByDay      map[string]string `json:"holidayByDay"`
-	FestivalByDay     map[string]string `json:"festivalByDay"`
-	HolidayBadgeByDay map[string]string `json:"holidayBadgeByDay"`
-	LunarDetailByDay  map[string]string `json:"lunarDetailByDay"`
+	Items                   []task            `json:"items"`
+	Month                   float64           `json:"month"`
+	SelectedDay             float64           `json:"selectedDay"`
+	ShowLunar               bool              `json:"showLunar"`
+	ShowFestival            bool              `json:"showFestival"`
+	SundayFirst             bool              `json:"sundayFirst"`
+	Weekend                 string            `json:"weekend"`
+	HideAdjacent            bool              `json:"hideAdjacent"`
+	DefaultTime             int               `json:"defaultTime"`
+	DefaultLead             int               `json:"defaultLead"`
+	DefaultReminder         bool              `json:"defaultReminder"`
+	NotificationState       string            `json:"notificationState"`
+	CanRequestNotifications bool              `json:"canRequestNotifications"`
+	DefaultCategory         string            `json:"defaultCategory"`
+	DefaultDate             string            `json:"defaultDate"`
+	HideCompleted           bool              `json:"hideCompleted"`
+	ConfirmDelete           bool              `json:"confirmDelete"`
+	AppVersion              string            `json:"appVersion"`
+	AppBuild                string            `json:"appBuild"`
+	LunarByDay              map[string]string `json:"lunarByDay"`
+	HolidayByDay            map[string]string `json:"holidayByDay"`
+	FestivalByDay           map[string]string `json:"festivalByDay"`
+	HolidayBadgeByDay       map[string]string `json:"holidayBadgeByDay"`
+	LunarDetailByDay        map[string]string `json:"lunarDetailByDay"`
 }
 
 type editorState struct {
-	ID       string
-	Title    *core.Signal[string]
-	Note     *core.Signal[string]
-	Date     *core.Signal[time.Time]
-	Category *core.Signal[string]
-	Done     *core.Signal[bool]
-	Reminder *core.Signal[bool]
+	ID            string
+	Title         *core.Signal[string]
+	Subscription  *core.Signal[bool]
+	Service       *core.Signal[string]
+	Note          *core.Signal[string]
+	Date          *core.Signal[time.Time]
+	Expiry        *core.Signal[expirySchedule]
+	Category      *core.Signal[string]
+	Done          *core.Signal[bool]
+	Reminder      *core.Signal[bool]
+	ReminderLead  *core.Signal[int]
+	ConfirmDelete bool
 }
 
 func parseState(value any) *appState {
@@ -169,40 +195,65 @@ func (s *appState) monthItems() []task {
 	return items
 }
 
-// 隐藏完成项只影响展示，进度仍统计全部待办。
-func (s *appState) monthPendingAndDone(month time.Time) (pending, done, total int) {
+// 订阅只计到期数，不计入待办进度。隐藏完成项不影响统计。
+type itemCounts struct{ pending, done, subscriptions int }
+
+func (s *appState) counts(month time.Time) (counts itemCounts) {
 	for _, item := range s.Items {
-		if !sameMonth(time.Unix(int64(item.Date), 0).In(month.Location()), month) {
+		if !month.IsZero() && !sameMonth(time.Unix(int64(item.Date), 0).In(month.Location()), month) {
 			continue
 		}
-		if item.Done {
-			done++
-		} else {
-			pending++
+		switch {
+		case item.SubscriptionIcon != "":
+			counts.subscriptions++
+		case item.Done:
+			counts.done++
+		default:
+			counts.pending++
 		}
 	}
-	return pending, done, pending + done
+	return counts
 }
 
-// daySummaryOn 汇总某天的待办：主分类优先取未完成事项（按时间最早），并判断是否全部完成。
+func (c itemCounts) showsExpiries() bool {
+	return c.pending+c.done == 0 && c.subscriptions > 0
+}
+
+func (c itemCounts) heroCount() int {
+	if c.showsExpiries() {
+		return c.subscriptions
+	}
+	return c.pending
+}
+
+// 同一天优先展示最早到期的订阅，其次是未完成待办。
 func (s *appState) daySummaryOn(day time.Time) (daySummary, bool) {
-	items := s.dayItems(day)
-	if len(items) == 0 {
-		return daySummary{}, false
-	}
-	sortTasks(items)
-	doneCount := 0
-	for _, item := range items {
-		if item.Done {
-			doneCount++
+	var summary daySummary
+	found := false
+	for _, item := range s.Items {
+		if (s.HideCompleted && item.Done) || !sameDay(time.Unix(int64(item.Date), 0).In(day.Location()), day) {
+			continue
 		}
+		if item.SubscriptionIcon != "" {
+			summary.Subscriptions++
+		}
+		if !found || precedesOnCalendar(item, summary.Primary) {
+			summary.Primary = item
+		}
+		found = true
 	}
-	return daySummary{
-		PrimaryCategory: items[0].Category,
-		Total:           len(items),
-		Done:            doneCount,
-		AllDone:         doneCount == len(items),
-	}, true
+	summary.AllDone = summary.Primary.Done
+	return summary, found
+}
+
+func precedesOnCalendar(a, b task) bool {
+	if (a.SubscriptionIcon != "") != (b.SubscriptionIcon != "") {
+		return a.SubscriptionIcon != ""
+	}
+	if a.Done != b.Done {
+		return !a.Done
+	}
+	return a.Date < b.Date
 }
 
 func sortTasks(items []task) {

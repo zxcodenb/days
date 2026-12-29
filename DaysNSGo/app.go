@@ -44,20 +44,28 @@ func Root(cx *core.Scope) core.Node {
 	deck := newCalendarDeck(cx)
 
 	// 顶部 Hero 大数字滚轮切换动画状态
-	initPending, _, _ := initial.monthPendingAndDone(initial.month())
-	heroPrev := core.NewSignal(cx, initPending)
+	heroPrev := core.NewSignal(cx, initial.counts(initial.month()).heroCount())
 	heroDir := core.NewSignal(cx, 1)
 	heroRoll := core.NewAnimatedValue(cx, 1)
 	var heroAnim *core.AnimationRun
 
-	animateHero := func(oldPending, newPending, dir int) {
-		if oldPending == newPending {
+	animateHero := func(before, after itemCounts, dir int) {
+		// 数字含义切换时直接替换，避免旧的待办数配上新的订阅标题。
+		if before.showsExpiries() != after.showsExpiries() {
+			if heroAnim != nil {
+				heroAnim.Stop()
+			}
+			heroRoll.Set(1)
+			heroPrev.Set(after.heroCount())
+			return
+		}
+		if before.heroCount() == after.heroCount() {
 			return
 		}
 		if heroAnim != nil {
 			heroAnim.Stop()
 		}
-		heroPrev.Set(oldPending)
+		heroPrev.Set(before.heroCount())
 		if dir == 0 {
 			dir = 1
 		}
@@ -73,7 +81,7 @@ func Root(cx *core.Scope) core.Node {
 
 	call := func(data map[string]any, done func(*appState, string)) {
 		oldState := state.Get()
-		oldPending, _, _ := oldState.monthPendingAndDone(oldState.month())
+		before := oldState.counts(oldState.month())
 		cx.CallHost("action", data, func(result any, err error) {
 			if err != nil {
 				message.Set("保存失败，请重试")
@@ -91,12 +99,12 @@ func Root(cx *core.Scope) core.Node {
 				updated := parseState(response.State)
 				state.Set(updated)
 				rows.Replace(updated.listEntries())
-				newPending, _, _ := updated.monthPendingAndDone(updated.month())
+				after := updated.counts(updated.month())
 				dir := 1
 				if updated.Month < oldState.Month {
 					dir = -1
 				}
-				animateHero(oldPending, newPending, dir)
+				animateHero(before, after, dir)
 			}
 			message.Set(response.Message)
 			if done != nil {
@@ -135,10 +143,14 @@ func Root(cx *core.Scope) core.Node {
 	openNew := func(date time.Time) {
 		cx.PlayHaptic(core.HapticLight)
 		draft.ID = ""
+		draft.Subscription.Set(false)
+		draft.Service.Set("")
 		draft.Title.Set("")
 		draft.Note.Set("")
 		current := state.Get()
-		draft.Date.Set(current.newTaskDate(date, time.Now()))
+		date = current.newTaskDate(date, time.Now())
+		draft.Date.Set(date)
+		draft.Expiry.Set(expirySchedule{start: date})
 		draft.Category.Set(current.newCategory())
 		draft.Done.Set(false)
 		draft.Reminder.Set(current.DefaultReminder)
@@ -148,9 +160,17 @@ func Root(cx *core.Scope) core.Node {
 	}
 	openEdit := func(item task) {
 		draft.ID = item.ID
+		draft.Subscription.Set(item.SubscriptionIcon != "")
+		draft.Service.Set(item.SubscriptionIcon)
 		draft.Title.Set(item.Title)
 		draft.Note.Set(item.Note)
-		draft.Date.Set(time.Unix(int64(item.Date), 0).In(time.Local))
+		date := time.Unix(int64(item.Date), 0).In(time.Local)
+		draft.Date.Set(date)
+		schedule := expirySchedule{start: date}
+		if term := item.SubscriptionTerm; term != nil {
+			schedule = expirySchedule{start: time.Unix(int64(term.Start), 0).In(time.Local), months: term.Months}
+		}
+		draft.Expiry.Set(schedule)
 		draft.Category.Set(item.Category)
 		draft.Done.Set(item.Done)
 		draft.Reminder.Set(item.Reminder)
@@ -215,7 +235,24 @@ func Root(cx *core.Scope) core.Node {
 			floatingBottomBar(cx, tab, openNew, state),
 			core.Dynamic(func(editorScope *core.Scope) core.Node {
 				if value := editor.Get(); value != nil {
-					return editorScreen(editorScope, value, call, cancelEdit, message)
+					choosingService := core.NewSignal(editorScope, false)
+					return core.Dynamic(func(screenScope *core.Scope) core.Node {
+						if choosingService.Get() {
+							closePicker := func() { choosingService.Set(false) }
+							selected := value.selectedService()
+							return servicePicker(screenScope, selected, state.Get().Items, closePicker, func(id, name string) {
+								if name != "" && (id == customServiceID || id != selected || value.Title.Get() == "") {
+									value.Title.Set(name)
+								}
+								value.Service.Set(id)
+								closePicker()
+							})
+						}
+						return editorScreen(screenScope, value, call, cancelEdit, message, func() {
+							listScope.Set("day")
+							tab.Set("calendar")
+						}, func() { choosingService.Set(true) })
+					})
 				}
 				if picker.Get() {
 					return monthPicker(cx, state.Get(), picker, call)
@@ -228,13 +265,16 @@ func Root(cx *core.Scope) core.Node {
 
 func newEditor(cx *core.Scope, id, title, note string, date time.Time, category string, done, reminder bool) *editorState {
 	return &editorState{
-		ID:       id,
-		Title:    core.NewSignal(cx, title),
-		Note:     core.NewSignal(cx, note),
-		Date:     core.NewSignal(cx, date),
-		Category: core.NewSignal(cx, category),
-		Done:     core.NewSignal(cx, done),
-		Reminder: core.NewSignal(cx, reminder),
+		ID:           id,
+		Title:        core.NewSignal(cx, title),
+		Subscription: core.NewSignal(cx, false),
+		Service:      core.NewSignal(cx, ""),
+		Note:         core.NewSignal(cx, note),
+		Date:         core.NewSignal(cx, date),
+		Expiry:       core.NewSignal(cx, expirySchedule{start: date}),
+		Category:     core.NewSignal(cx, category),
+		Done:         core.NewSignal(cx, done),
+		Reminder:     core.NewSignal(cx, reminder),
 		ReminderLead: core.NewSignal(cx, 0),
 	}
 }
@@ -271,29 +311,28 @@ func calendarScreen(
 						current := state.Get()
 						month := current.month()
 						selected := current.selected()
-						pending, completed, total := current.monthPendingAndDone(month)
+						counts := current.counts(month)
+						pending, completed, total := counts.pending, counts.done, counts.pending+counts.done
 						now := time.Now()
 						isCurrentMonth := sameMonth(month, now)
 
-						var heroSubtitle string
-						if total == 0 {
-							if isCurrentMonth {
-								heroSubtitle = "本月暂无待办"
-							} else {
-								heroSubtitle = fmt.Sprintf("%d月暂无待办", month.Month())
-							}
-						} else if pending == 0 {
-							if isCurrentMonth {
-								heroSubtitle = fmt.Sprintf("本月全部已完成 · 共 %d 项", total)
-							} else {
-								heroSubtitle = fmt.Sprintf("%d月全部已完成 · 共 %d 项", month.Month(), total)
-							}
-						} else if isCurrentMonth {
-							heroSubtitle = fmt.Sprintf("本月待完成 · 已完成 %d / 共 %d 项", completed, total)
-						} else {
-							heroSubtitle = fmt.Sprintf("%d月待完成 · 已完成 %d / 共 %d 项", month.Month(), completed, total)
+						period := fmt.Sprintf("%d月", month.Month())
+						if isCurrentMonth {
+							period = "本月"
 						}
-
+						var heroSubtitle string
+						switch {
+						case counts.showsExpiries():
+							heroSubtitle = period + "到期订阅"
+						case total == 0:
+							heroSubtitle = period + "暂无待办"
+						case counts.subscriptions > 0:
+							heroSubtitle = fmt.Sprintf("%s待完成 · 已完成 %d · %d 项订阅到期", period, completed, counts.subscriptions)
+						case pending == 0:
+							heroSubtitle = fmt.Sprintf("%s全部已完成 · 共 %d 项", period, total)
+						default:
+							heroSubtitle = fmt.Sprintf("%s待完成 · 已完成 %d / 共 %d 项", period, completed, total)
+						}
 						showTodayPill := !isCurrentMonth || !sameDay(selected, now)
 						return core.View{
 							Style: core.Style{Direction: core.Column, Gap: 4},
@@ -353,7 +392,7 @@ func calendarScreen(
 										},
 									},
 								},
-								heroCounterView(pending, heroPrev.Get(), heroDir.Get(), heroRoll, heroSubtitle),
+								heroCounterView(counts.heroCount(), heroPrev.Get(), heroDir.Get(), heroRoll, heroSubtitle),
 							},
 						}
 					}),
@@ -659,13 +698,14 @@ func listScreen(
 		Children: []core.Node{
 			core.Dynamic(func(*core.Scope) core.Node {
 				current := state.Get()
-				completed := 0
-				for _, item := range current.Items {
-					if item.Done {
-						completed++
-					}
+				counts := current.counts(time.Time{})
+				stats := []core.Node{
+					statCard("待完成", fmt.Sprint(counts.pending), core.RGB(0xf2f5ff), accent),
+					statCard("已完成", fmt.Sprint(counts.done), core.RGB(0xedf9f2), doneGreen),
 				}
-				pending := len(current.Items) - completed
+				if counts.subscriptions > 0 {
+					stats = append(stats, statCard("订阅", fmt.Sprint(counts.subscriptions), core.RGB(0xf1edff), core.RGB(0x6854c9)))
+				}
 				return core.View{
 					Style: core.Style{Direction: core.Column, Gap: 14, Padding: core.Edges{Top: 12, Right: 20, Bottom: 8, Left: 20}},
 					Children: []core.Node{
@@ -676,7 +716,7 @@ func listScreen(
 									Style: core.Style{FlexGrow: 1, Direction: core.Column, Gap: 2},
 									Children: []core.Node{
 										core.Text{Content: "清单", Style: core.Style{FontSize: 28, FontWeight: core.FontWeightBold, Color: ink, LetterSpacing: -0.5}},
-										core.Text{Content: fmt.Sprintf("共 %d 项 · 已完成 %d", len(current.Items), completed), Style: core.Style{FontSize: 13, Color: muted}},
+										core.Text{Content: fmt.Sprintf("共 %d 项 · 已完成 %d", len(current.Items), counts.done), Style: core.Style{FontSize: 13, Color: muted}},
 									},
 								},
 								base.Button{
@@ -695,11 +735,8 @@ func listScreen(
 							},
 						},
 						core.View{
-							Style: core.Style{Direction: core.Row, Gap: 10},
-							Children: []core.Node{
-								statCard("待完成", fmt.Sprintf("%d", pending), core.RGB(0xf2f5ff), accent),
-								statCard("已完成", fmt.Sprintf("%d", completed), core.RGB(0xedf9f2), doneGreen),
-							},
+							Style:    core.Style{Direction: core.Row, Gap: 10},
+							Children: stats,
 						},
 					},
 				}
@@ -784,58 +821,51 @@ func toggleSwitch(label, testID string, checked func() bool, onChange func(bool)
 	}
 }
 
-func editorScreen(cx *core.Scope, current *editorState, call func(map[string]any, func(*appState, string)), cancel func(), message *core.Signal[string]) core.Node {
-	fields := []core.Node{
-		fieldLabel("标题"),
+func editorScreen(cx *core.Scope, current *editorState, call func(map[string]any, func(*appState, string)), cancel func(), message *core.Signal[string], showExpiry, chooseService func()) core.Node {
+	subscription := current.Subscription.Get()
+	kind, title, hint := "待办", "标题", "输入待办事项"
+	if subscription {
+		kind, title, hint = "订阅", "订阅名称", "例如：网易云会员"
+	}
+	var heading core.Node = label("编辑"+kind, 17, true, ink)
+	if current.ID == "" {
+		heading = choiceButtons([]option[bool]{{false, "待办"}, {true, "订阅"}}, subscription, func(value bool) {
+			message.Set("")
+			current.Subscription.Set(value)
+			if value && current.Service.Get() == "" && current.Title.Get() == "" {
+				chooseService()
+			}
+		})
+	}
+	var fields []core.Node
+	if subscription {
+		fields = append(fields, fieldLabel("服务"), core.Dynamic(func(*core.Scope) core.Node {
+			return serviceField(current.selectedService(), chooseService)
+		}))
+	}
+	fields = append(fields,
+		fieldLabel(title),
 		core.Input{
 			TestID:      "task-title",
-			Label:       "标题",
+			Label:       title,
 			Value:       current.Title.Get,
 			OnChange:    current.Title.Set,
-			Placeholder: "输入待办事项",
-			AutoFocus:   current.ID == "",
+			Placeholder: hint,
+			AutoFocus:   current.ID == "" && !subscription,
 			Style:       inputStyle(),
 		},
-		fieldLabel("日期与时间"),
-		base.DatePicker{
-			TestID: "task-date",
-			Label:  "日期与时间",
-			Value:  func() base.DateValue { return dateValue(current.Date.Get()) },
-			OnChange: func(value base.DateValue) {
-				if value.IsSet() {
-					current.Date.Set(localDate(value.Start))
-				}
-			},
-			DateFormat:    "%Y-%m-%d %H:%M",
-			TimePrecision: base.TimeMinute,
-			Presentation:  base.PresentSheet,
-			Style: core.Style{
-				Width:        core.Pct(100),
-				Height:       core.Pt(48),
-				Padding:      core.Symmetric(10, 14),
-				Background:   paper,
-				CornerRadius: 14,
-				BorderColor:  divider,
-				BorderWidth:  0.6,
-				Color:        ink,
-			},
-			Trigger: core.Text{
-				ContentFunc: func() string { return current.Date.Get().Format("2006年1月2日  15:04") },
-				Style: core.Style{
-					FontSize:    15,
-					FontWeight:  core.FontWeightSemibold,
-					Color:       ink,
-					FontVariant: core.FontTabularNums,
-				},
-			},
-		},
-		fieldLabel("分类"),
-		core.Dynamic(func(*core.Scope) core.Node {
+	)
+	if subscription {
+		fields = append(fields, subscriptionExpiryFields(cx, current))
+	} else {
+		fields = append(fields, fieldLabel("日期与时间"), editorDatePicker("task-date", "日期与时间", current.Date.Get, current.Date.Set), fieldLabel("分类"), core.Dynamic(func(*core.Scope) core.Node {
 			return core.View{
 				Style:    core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 8},
 				Children: categoryButtons(cx, current.Category.Get(), current.Category.Set),
 			}
-		}),
+		}))
+	}
+	fields = append(fields,
 		core.View{
 			Style: core.Style{
 				Direction:    core.Row,
@@ -885,19 +915,31 @@ func editorScreen(cx *core.Scope, current *editorState, call func(map[string]any
 			Label:    "保存",
 			Disabled: func() bool { return strings.TrimSpace(current.Title.Get()) == "" },
 			OnPress: func(core.PressEvent) {
-				call(map[string]any{
-					"type":     "save",
-					"id":       current.ID,
-					"title":    strings.TrimSpace(current.Title.Get()),
-					"note":     current.Note.Get(),
-					"date":     float64(current.Date.Get().Unix()),
-					"category": current.Category.Get(),
-					"done":     current.Done.Get(),
-					"reminder": current.Reminder.Get(),
+				name := strings.TrimSpace(current.Title.Get())
+				payload := map[string]any{
+					"type":         "save",
+					"id":           current.ID,
+					"title":        name,
+					"note":         current.Note.Get(),
+					"date":         float64(current.Date.Get().Unix()),
+					"category":     current.Category.Get(),
+					"done":         current.Done.Get(),
+					"reminder":     current.Reminder.Get(),
 					"reminderLead": current.ReminderLead.Get(),
-				}, func(_ *appState, warning string) {
+				}
+				if subscription {
+					payload["subscriptionIcon"] = current.selectedService()
+					if schedule := current.Expiry.Get(); schedule.months != 0 {
+						payload["date"] = float64(schedule.end().Unix())
+						payload["subscriptionTerm"] = map[string]any{"start": float64(schedule.start.Unix()), "months": schedule.months}
+					}
+				}
+				call(payload, func(_ *appState, warning string) {
 					if warning == "" {
 						cx.PlayHaptic(core.HapticSuccess)
+						if subscription {
+							showExpiry()
+						}
 						cancel()
 					}
 				})
@@ -914,7 +956,7 @@ func editorScreen(cx *core.Scope, current *editorState, call func(map[string]any
 			},
 			Children: []core.Node{label("保存", 16, true, paper)},
 		},
-	}
+	)
 	if current.ID != "" {
 		confirming := core.NewSignal(cx, false)
 		remove := func() {
@@ -924,14 +966,14 @@ func editorScreen(cx *core.Scope, current *editorState, call func(map[string]any
 		fields = append(fields, core.Dynamic(func(*core.Scope) core.Node {
 			if confirming.Get() {
 				return core.View{Style: core.Style{Direction: core.Column, Background: paper, CornerRadius: 14, Padding: core.All(12), Gap: 8}, Children: []core.Node{
-					label("删除后无法恢复，确定删除这条待办？", 14, true, ink),
+					label("删除后无法恢复，确定删除这条"+kind+"？", 14, true, ink),
 					core.View{Style: core.Style{Direction: core.Row, JustifyContent: core.JustifyCenter, Gap: 28}, Children: []core.Node{
 						textButton("保留", func() { confirming.Set(false) }, muted),
 						textButton("确认删除", remove, dangerRed),
 					}},
 				}}
 			}
-			return textButton("删除待办", func() {
+			return textButton("删除"+kind, func() {
 				if current.ConfirmDelete {
 					confirming.Set(true)
 				} else {
@@ -940,6 +982,21 @@ func editorScreen(cx *core.Scope, current *editorState, call func(map[string]any
 			}, dangerRed)
 		}))
 	}
+	return editorPage(core.Scroll{
+		HideIndicator: true,
+		Style:         core.Style{FlexGrow: 1, Width: core.Pct(100)},
+		Children: []core.Node{
+			core.View{
+				Style: core.Style{Width: core.Pct(100), Direction: core.Column, Gap: 12, Padding: core.Symmetric(12, 20)},
+				Children: append([]core.Node{
+					editorHeading("取消", cancel, heading, core.View{}),
+				}, fields...),
+			},
+		},
+	})
+}
+
+func editorPage(body core.Node) core.View {
 	return core.View{
 		Style: core.Style{
 			Position:   core.Fixed,
@@ -947,35 +1004,23 @@ func editorScreen(cx *core.Scope, current *editorState, call func(map[string]any
 			Right:      core.Pt(0),
 			Top:        core.Pt(0),
 			Bottom:     core.Pt(0),
+			Width:      core.Pct(100),
+			Height:     core.Pct(100),
 			ZIndex:     30,
 			Background: canvas,
 			PaddingEnv: core.EnvAll(core.EnvSafeArea),
 		},
+		Children: []core.Node{body},
+	}
+}
+
+func editorHeading(back string, action func(), heading, trailing core.Node) core.View {
+	return core.View{
+		Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Height: core.Pt(40)},
 		Children: []core.Node{
-			core.Scroll{
-				HideIndicator: true,
-				Style:         core.Style{FlexGrow: 1},
-				Children: []core.Node{
-					core.View{
-						Style: core.Style{Direction: core.Column, Gap: 12, Padding: core.Symmetric(12, 20)},
-						Children: append([]core.Node{
-							core.View{
-								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Height: core.Pt(40)},
-								Children: []core.Node{
-									textButton("取消", cancel, muted),
-									core.View{
-										Style: core.Style{FlexGrow: 1, AlignItems: core.AlignCenter},
-										Children: []core.Node{
-											label(map[bool]string{true: "新建待办", false: "编辑待办"}[current.ID == ""], 17, true, ink),
-										},
-									},
-									core.View{Style: core.Style{Width: core.Pt(44)}},
-								},
-							},
-						}, fields...),
-					},
-				},
-			},
+			core.View{Style: core.Style{Width: core.Pt(64), AlignItems: core.AlignStart}, Children: []core.Node{textButton(back, action, muted)}},
+			core.View{Style: core.Style{FlexGrow: 1, AlignItems: core.AlignCenter}, Children: []core.Node{heading}},
+			core.View{Style: core.Style{Width: core.Pt(64), AlignItems: core.AlignEnd}, Children: []core.Node{trailing}},
 		},
 	}
 }
@@ -1190,7 +1235,7 @@ func floatingBottomBar(cx *core.Scope, tab *core.Signal[string], openNew func(ti
 						}
 					}),
 					base.Button{
-						Label: "新建待办",
+						Label: "新建待办或订阅",
 						OnPress: func(core.PressEvent) {
 							date := state.Get().selected()
 							if tab.Get() != "calendar" {
@@ -1228,7 +1273,7 @@ func taskRows(cx *core.Scope, items []task, showRelativeDate bool, openEdit func
 
 // taskRow 采用视频原型同款极简无边框行：左侧彩色渐变圆角矢量图标 + 中间双行信息 + 右侧时间与轻量勾选圆钮。
 func taskRow(cx *core.Scope, entry task, showRelativeDate bool, openEdit func(task), call func(map[string]any, func(*appState, string))) core.Node {
-	topHex, bottomHex := categoryGradient(entry.Category)
+	tile := entry.tileStyle()
 	date := time.Unix(int64(entry.Date), 0).In(time.Local)
 
 	titleColor := ink
@@ -1243,6 +1288,9 @@ func taskRow(cx *core.Scope, entry task, showRelativeDate bool, openEdit func(ta
 		subtitle = relativeDayLabel(date)
 	} else {
 		subtitle = categoryTitle(entry.Category)
+		if entry.SubscriptionIcon != "" {
+			subtitle = "订阅"
+		}
 		if strings.TrimSpace(entry.Note) != "" {
 			subtitle = subtitle + " · " + strings.TrimSpace(entry.Note)
 		}
@@ -1260,7 +1308,7 @@ func taskRow(cx *core.Scope, entry task, showRelativeDate bool, openEdit func(ta
 		},
 	}
 	if entry.Reminder {
-		subChildren = append(subChildren, iconNode(svgBell, 11.5, core.RGB(categoryColor(entry.Category))))
+		subChildren = append(subChildren, iconNode(svgBell, 11.5, core.RGB(tile.bottom)))
 	}
 
 	checkBG := core.RGBA(0x000000, 0)
@@ -1284,35 +1332,10 @@ func taskRow(cx *core.Scope, entry task, showRelativeDate bool, openEdit func(ta
 			Pressed:      &core.Style{Background: core.RGBA(0x000000, 0.035)},
 		},
 		Children: []core.Node{
-			// 左侧彩色渐变圆角图标方牌（与日历格完全同源）
-			core.View{
-				Style: core.Style{
-					Width:          core.Pt(40),
-					Height:         core.Pt(40),
-					CornerRadius:   12,
-					AlignItems:     core.AlignCenter,
-					JustifyContent: core.JustifyCenter,
-					Background:     core.RGB(bottomHex),
-					Opacity:        iconOpacity,
-					Gradients: []core.Gradient{{
-						Kind:  core.GradientLinear,
-						Angle: 155,
-						Stops: []core.ColorStop{
-							{Color: core.RGB(topHex), At: core.Pct(0)},
-							{Color: core.RGB(bottomHex), At: core.Pct(100)},
-						},
-					}},
-					Shadows: []core.BoxShadow{
-						{Offset: core.Point{X: 0, Y: 3}, Blur: 8, Color: core.RGBA(bottomHex, 0.22)},
-					},
-				},
-				Children: []core.Node{
-					iconNode(categorySVG(entry.Category), 19, paper),
-				},
-			},
+			tile.tile(40, 0, iconOpacity),
 			// 中间标题 + 副行
 			core.View{
-				Style: core.Style{FlexGrow: 1, Direction: core.Column, Gap: 2},
+				Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), Direction: core.Column, Gap: 2},
 				Children: []core.Node{
 					core.Text{
 						Content:  entry.Title,
@@ -1342,39 +1365,44 @@ func taskRow(cx *core.Scope, entry task, showRelativeDate bool, openEdit func(ta
 							FontVariant: core.FontTabularNums,
 						},
 					},
-					base.Button{
-						Label: map[bool]string{true: "标记为未完成", false: "标记为已完成"}[entry.Done],
-						OnPress: func(core.PressEvent) {
-							if entry.Done {
-								cx.PlayHaptic(core.HapticSelection)
-							} else {
-								cx.PlayHaptic(core.HapticSuccess)
-							}
-							call(map[string]any{"type": "toggle", "id": entry.ID}, nil)
-						},
-						Style: core.Style{
-							Width:          core.Pt(32),
-							Height:         core.Pt(32),
-							AlignItems:     core.AlignCenter,
-							JustifyContent: core.JustifyCenter,
-							Pressed:        &core.Style{Transform: core.Transform{Scale: 0.9}},
-						},
-						Children: []core.Node{
-							core.View{
-								Style: core.Style{
-									Width:          core.Pt(22),
-									Height:         core.Pt(22),
-									CornerRadius:   11,
-									Background:     checkBG,
-									BorderColor:    checkBorder,
-									BorderWidth:    1.6,
-									AlignItems:     core.AlignCenter,
-									JustifyContent: core.JustifyCenter,
-								},
-								Children: []core.Node{checkIcon},
+					func() core.Node {
+						if entry.SubscriptionIcon != "" {
+							return label("到期", 12.5, true, muted)
+						}
+						return base.Button{
+							Label: map[bool]string{true: "标记为未完成", false: "标记为已完成"}[entry.Done],
+							OnPress: func(core.PressEvent) {
+								if entry.Done {
+									cx.PlayHaptic(core.HapticSelection)
+								} else {
+									cx.PlayHaptic(core.HapticSuccess)
+								}
+								call(map[string]any{"type": "toggle", "id": entry.ID}, nil)
 							},
-						},
-					},
+							Style: core.Style{
+								Width:          core.Pt(32),
+								Height:         core.Pt(32),
+								AlignItems:     core.AlignCenter,
+								JustifyContent: core.JustifyCenter,
+								Pressed:        &core.Style{Transform: core.Transform{Scale: 0.9}},
+							},
+							Children: []core.Node{
+								core.View{
+									Style: core.Style{
+										Width:          core.Pt(22),
+										Height:         core.Pt(22),
+										CornerRadius:   11,
+										Background:     checkBG,
+										BorderColor:    checkBorder,
+										BorderWidth:    1.6,
+										AlignItems:     core.AlignCenter,
+										JustifyContent: core.JustifyCenter,
+									},
+									Children: []core.Node{checkIcon},
+								},
+							},
+						}
+					}(),
 				},
 			},
 		},
@@ -1512,6 +1540,32 @@ func label(text string, size float32, bold bool, color core.Color) core.Node {
 	return core.Text{
 		Content: text,
 		Style:   core.Style{FontSize: core.Points(size), FontWeight: weight, Color: color, TextAlign: core.TextAlignCenter},
+	}
+}
+
+const editorDateFormat = "2006年1月2日  15:04"
+
+func editorDatePicker(id, title string, date func() time.Time, change func(time.Time)) base.DatePicker {
+	style := inputStyle()
+	style.Width = core.Pct(100)
+	style.Height = core.Pt(48)
+	return base.DatePicker{
+		TestID: id,
+		Label:  title,
+		Value:  func() base.DateValue { return dateValue(date()) },
+		OnChange: func(value base.DateValue) {
+			if value.IsSet() {
+				change(localDate(value.Start))
+			}
+		},
+		DateFormat:    "%Y-%m-%d %H:%M",
+		TimePrecision: base.TimeMinute,
+		Presentation:  base.PresentSheet,
+		Style:         style,
+		Trigger: core.Text{
+			ContentFunc: func() string { return date().Format(editorDateFormat) },
+			Style:       core.Style{FontSize: 15, FontWeight: core.FontWeightSemibold, Color: ink, FontVariant: core.FontTabularNums},
+		},
 	}
 }
 

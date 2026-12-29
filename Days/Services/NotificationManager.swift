@@ -68,8 +68,14 @@ final class NotificationManager {
 
     private func schedule(_ item: TodoItem, at fireDate: Date) {
         let content = UNMutableNotificationContent()
-        content.title = item.title
-        content.body = item.note.isEmpty ? "\(item.category.emoji) \(item.category.title)" : item.note
+        if item.subscriptionIcon != nil {
+            content.title = "\(item.title) · 订阅到期"
+            let expiry = item.date.formatted(.dateTime.month().day().hour().minute())
+            content.body = item.note.isEmpty ? expiry : "\(expiry) · \(item.note)"
+        } else {
+            content.title = item.title
+            content.body = item.note.isEmpty ? "\(item.category.emoji) \(item.category.title)" : item.note
+        }
         content.sound = .default
 
         let components = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: fireDate)

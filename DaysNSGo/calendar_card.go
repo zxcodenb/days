@@ -604,7 +604,7 @@ func calendarDayCell(
 
 	// 有待办事项的本月日期：立体微倾角图标方牌 + 右下角日期/完成胶囊 + 右上角休/班微标
 	if inside && hasItems {
-		topHex, bottomHex := categoryGradient(summary.PrimaryCategory)
+		service := summary.Primary.tileStyle()
 		tileOpacity := core.Alpha(1.0)
 		if summary.AllDone {
 			tileOpacity = core.Alpha(0.80)
@@ -631,34 +631,12 @@ func calendarDayCell(
 			},
 		})
 
+		tile := service.tile(32, tileTilt(day.Day()), tileOpacity)
+		if primary && summary.Subscriptions > 0 {
+			tile.TestID = "expiry-" + key + "-" + service.id
+		}
 		tileChildren := []core.Node{
-			// 立体彩色圆角图标方牌（带微倾角和柔和阴影）
-			core.View{
-				Style: core.Style{
-					Width:          core.Pt(32),
-					Height:         core.Pt(32),
-					CornerRadius:   9.5,
-					AlignItems:     core.AlignCenter,
-					JustifyContent: core.JustifyCenter,
-					Background:     core.RGB(bottomHex),
-					Opacity:        tileOpacity,
-					Transform:      core.Transform{Rotate: tileTilt(day.Day())},
-					Gradients: []core.Gradient{{
-						Kind:  core.GradientLinear,
-						Angle: 155,
-						Stops: []core.ColorStop{
-							{Color: core.RGB(topHex), At: core.Pct(0)},
-							{Color: core.RGB(bottomHex), At: core.Pct(100)},
-						},
-					}},
-					Shadows: []core.BoxShadow{
-						{Offset: core.Point{X: 0, Y: 3}, Blur: 7, Color: core.RGBA(bottomHex, 0.28)},
-					},
-				},
-				Children: []core.Node{
-					iconNode(categorySVG(summary.PrimaryCategory), 16, paper),
-				},
-			},
+			tile,
 			// 右下角悬浮小胶囊角标（展示日期数字；全部完成时附绿色对勾；选中态纯黑底白字）
 			core.View{
 				Style: core.Style{
@@ -682,6 +660,12 @@ func calendarDayCell(
 				},
 				Children: badgeChildren,
 			},
+		}
+		if summary.Subscriptions > 1 {
+			tileChildren = append(tileChildren, core.View{
+				Style:    core.Style{Position: core.Absolute, Left: core.Pt(0), Top: core.Pt(1), MinWidth: core.Pt(15), Height: core.Pt(15), Padding: core.Symmetric(0, 3), CornerRadius: 7.5, Background: ink, BorderColor: paper, BorderWidth: 1, JustifyContent: core.JustifyCenter},
+				Children: []core.Node{label(fmt.Sprint(summary.Subscriptions), 9, true, paper)},
+			})
 		}
 		if holidayBadge != "" {
 			tileChildren = append(tileChildren, holidayBadgeNode(holidayBadge, badgeTestID, true))

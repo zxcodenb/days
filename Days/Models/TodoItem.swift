@@ -64,6 +64,11 @@ enum TodoCategory: String, Codable, CaseIterable, Identifiable {
 }
 
 struct TodoItem: Identifiable, Codable, Hashable {
+    struct SubscriptionTerm: Codable, Hashable {
+        let start: Date
+        let months: Int
+    }
+
     var id: UUID = UUID()
     var title: String
     var note: String = ""
@@ -74,6 +79,9 @@ struct TodoItem: Identifiable, Codable, Hashable {
     var createdAt: Date = Date()
     // 旧版待办没有提前量，仍在待办时间提醒。
     var reminderLead: Int?
+    // 订阅沿用 date 存储到期时间。普通待办（包括已有数据）没有服务标识。
+    var subscriptionIcon: String?
+    var subscriptionTerm: SubscriptionTerm?
 
     func reminderDate(after now: Date) -> Date? {
         guard hasReminder, !isDone else { return nil }

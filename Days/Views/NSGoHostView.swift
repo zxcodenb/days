@@ -115,7 +115,17 @@ struct NSGoHostView: UIViewRepresentable {
                 let wantsReminder = payload["reminder"] as? Bool ?? false
                 let date = Date(timeIntervalSince1970: seconds)
                 let lead = Int(number(payload["reminderLead"]) ?? 0)
-                let done = payload["done"] as? Bool ?? false
+                let subscription = payload["subscriptionIcon"] as? String
+                let term: TodoItem.SubscriptionTerm?
+                if subscription != nil,
+                   let value = payload["subscriptionTerm"] as? [String: Any],
+                   let start = number(value["start"]), let span = number(value["months"]),
+                   let months = Int(exactly: span), months > 0 {
+                    term = .init(start: Date(timeIntervalSince1970: start), months: months)
+                } else {
+                    term = nil
+                }
+                let done = subscription == nil && (payload["done"] as? Bool ?? false)
                 if wantsReminder && !done {
                     guard date.addingTimeInterval(-Double(lead) * 60) > Date() else {
                         message = "提醒时间已过，请调整日期、提前量或关闭提醒"
@@ -124,7 +134,7 @@ struct NSGoHostView: UIViewRepresentable {
                     let allowed = await NotificationManager.shared.requestAuthorization()
                     await NotificationManager.shared.refreshStatus()
                     guard allowed else {
-                        message = "请在系统设置中允许通知，或关闭这条待办的提醒"
+                        message = "请在系统设置中允许通知，或关闭提醒"
                         break
                     }
                 }
@@ -136,7 +146,9 @@ struct NSGoHostView: UIViewRepresentable {
                     category: category,
                     isDone: done,
                     hasReminder: wantsReminder,
-                    reminderLead: lead
+                    reminderLead: lead,
+                    subscriptionIcon: subscription,
+                    subscriptionTerm: term
                 )
                 if let id = payload["id"] as? String, let uuid = UUID(uuidString: id),
                    let existing = store.items.first(where: { $0.id == uuid }) {
@@ -145,6 +157,10 @@ struct NSGoHostView: UIViewRepresentable {
                     store.update(item)
                 } else {
                     store.add(item)
+                }
+                if subscription != nil {
+                    selectedDay.wrappedValue = DayCalc.startOfDay(date)
+                    displayedMonth.wrappedValue = DayCalc.startOfMonth(date)
                 }
             case "show-lunar":
                 showLunar.wrappedValue = payload["value"] as? Bool ?? true
@@ -255,7 +271,7 @@ enum CalendarSnapshot {
         }
 
         let encodedItems = items.map { item in
-            [
+            var encoded: [String: Any] = [
                 "id": item.id.uuidString,
                 "title": item.title,
                 "note": item.note,
@@ -263,8 +279,13 @@ enum CalendarSnapshot {
                 "category": item.category.rawValue,
                 "done": item.isDone,
                 "reminder": item.hasReminder,
-                "reminderLead": item.reminderLead ?? 0
-            ] as [String: Any]
+                "reminderLead": item.reminderLead ?? 0,
+                "subscriptionIcon": item.subscriptionIcon ?? ""
+            ]
+            if let term = item.subscriptionTerm {
+                encoded["subscriptionTerm"] = ["start": term.start.timeIntervalSince1970, "months": term.months]
+            }
+            return encoded
         }
 
         let value: [String: Any] = [

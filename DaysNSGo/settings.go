@@ -26,6 +26,7 @@ func settingsScreen(cx *core.Scope, state *core.Signal[*appState], call func(map
 	}
 	return core.Scroll{
 		HideIndicator: true,
+		Style:         core.Style{FlexGrow: 1},
 		Children: []core.Node{core.Dynamic(func(*core.Scope) core.Node {
 			s := state.Get()
 			open := expanded.Get()
@@ -174,6 +175,7 @@ func choiceButtons[T comparable](options []option[T], value T, change func(T)) c
 		}
 		buttons = append(buttons, base.Button{
 			Label: item.title, OnPress: func(core.PressEvent) { change(item.value) },
+			Style:    core.Style{MinHeight: core.Pt(36), Padding: core.Symmetric(8, 12), CornerRadius: 12, Background: bg, JustifyContent: core.JustifyCenter},
 			Children: []core.Node{label(item.title, 13, true, fg)},
 		})
 	}

@@ -133,6 +133,14 @@ enum WidgetSync {
 enum WidgetCategoryStyle {
     static func gradient(for category: String) -> [Color] {
         switch category {
+        case "netease":
+            return [Color(hex: 0xff5361), Color(hex: 0xe51d39)]
+        case "spotify":
+            return [Color(hex: 0x30dc78), Color(hex: 0x12a755)]
+        case "icloud":
+            return [Color(hex: 0x55cafa), Color(hex: 0x2079ed)]
+        case "bilibili":
+            return [Color(hex: 0xff92b4), Color(hex: 0xf05a89)]
         case "work":
             return [Color(hex: 0x4f8eff), Color(hex: 0x245ce6)]
         case "life":
@@ -161,12 +169,16 @@ enum WidgetCategoryStyle {
 
     static func symbolName(for category: String) -> String {
         switch category {
+        case "netease", "spotify": return "music.note"
+        case "icloud": return "icloud.fill"
+        case "netflix", "bilibili": return "play.tv.fill"
         case "work": return "briefcase.fill"
         case "life": return "house.fill"
         case "study": return "book.closed.fill"
         case "sport": return "figure.run"
         case "health": return "heart.fill"
-        default: return "star.fill"
+        case "other": return "star.fill"
+        default: return "creditcard.fill"
         }
     }
 

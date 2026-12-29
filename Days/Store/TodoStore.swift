@@ -56,7 +56,7 @@ final class TodoStore {
         return result
     }
 
-    var pendingCount: Int { items.filter { !$0.isDone }.count }
+    var pendingCount: Int { items.filter { !$0.isDone && $0.subscriptionIcon == nil }.count }
 
     var doneCount: Int { items.filter(\.isDone).count }
 
@@ -76,7 +76,7 @@ final class TodoStore {
     }
 
     func toggleDone(_ item: TodoItem) {
-        guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
+        guard item.subscriptionIcon == nil, let index = items.firstIndex(where: { $0.id == item.id }) else { return }
         items[index].isDone.toggle()
         save()
         NotificationManager.shared.sync(items[index])
@@ -139,8 +139,9 @@ final class TodoStore {
             let sorted = dayItems.sorted(by: TodoItem.displaySort)
             guard let first = sorted.first else { continue }
             let doneCount = sorted.filter(\.isDone).count
+            let subscription = sorted.first { $0.subscriptionIcon != nil }
             summaries[WidgetSync.dayKey(for: day)] = WidgetDaySummary(
-                category: first.category.rawValue,
+                category: subscription?.subscriptionIcon ?? first.category.rawValue,
                 total: sorted.count,
                 done: doneCount
             )
@@ -149,8 +150,8 @@ final class TodoStore {
         let todayPreviews = (grouped[todayStart] ?? []).sorted(by: TodoItem.displaySort).prefix(3).map { item in
             WidgetTodoPreview(
                 id: item.id.uuidString,
-                title: item.title,
-                category: item.category.rawValue,
+                title: item.subscriptionIcon == nil ? item.title : "\(item.title) 到期",
+                category: item.subscriptionIcon ?? item.category.rawValue,
                 timeText: item.timeText,
                 done: item.isDone
             )

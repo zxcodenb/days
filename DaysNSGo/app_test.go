@@ -442,6 +442,92 @@ func TestTodayFestivalSublabelAlignsWithOtherDays(t *testing.T) {
 	}
 }
 
+func TestSettingsSundayGridWithHiddenAdjacentDays(t *testing.T) {
+	month := time.Date(2026, time.December, 1, 0, 0, 0, 0, time.Local)
+	s := &appState{Month: float64(month.Unix()), SelectedDay: float64(month.Unix()), ShowLunar: true, ShowFestival: true, DefaultTime: -1, ConfirmDelete: true, AppVersion: "1.0", AppBuild: "1", NotificationState: "已允许"}
+	app := nsgotest.Start(t, Root, nsgotest.Host(testHost(t, s)))
+	app.Press("role:button 设置")
+	app.Settle()
+	app.Screenshot("settings-calendar")
+	app.Press("role:button 每周开始于")
+	app.Press("role:button 周日")
+	app.Press("id:adjacent-switch")
+	app.ScrollIntoView("role:button 意见反馈")
+	app.Settle()
+	app.Screenshot("settings-tasks")
+	app.Press("role:button 日历")
+	if app.Exists("id:day-2026-11-30") {
+		t.Fatal("hidden November date is still interactive")
+	}
+	first, eighth, sixth := app.Find("id:day-2026-12-01"), app.Find("id:day-2026-12-08"), app.Find("id:day-2026-12-06")
+	if first.Bounds().Origin.X != eighth.Bounds().Origin.X || sixth.Bounds().Origin.Y <= first.Bounds().Origin.Y {
+		t.Fatal("Sunday must start the next row without shifting Tuesday into a hidden column")
+	}
+}
+
+func TestHiddenTasksKeepProgressWithoutEmptyHeaders(t *testing.T) {
+	month := time.Date(2026, time.December, 1, 0, 0, 0, 0, time.Local)
+	s := &appState{Month: float64(month.Unix()), HideCompleted: true, Items: []task{
+		{ID: "one", Date: float64(month.Unix()), Done: true},
+		{ID: "two", Date: float64(month.AddDate(0, 0, 1).Unix())},
+	}}
+	if rows := s.listEntries(); len(rows) != 2 || rows[0].ID != "day-2026-12-02" || rows[0].Count != 1 || rows[1].Task.ID != "two" {
+		t.Fatalf("unexpected grouped list: %+v", rows)
+	}
+	if _, visible := s.daySummaryOn(month); visible || len(s.monthItems()) != 1 {
+		t.Fatal("completed task still shown in calendar")
+	}
+	if counts := s.counts(month); counts.pending != 1 || counts.done != 1 {
+		t.Fatalf("filter changed monthly progress: %+v", counts)
+	}
+}
+
+func TestNewTaskTimeAtYearBoundary(t *testing.T) {
+	now := time.Date(2026, time.December, 31, 23, 45, 0, 0, time.Local)
+	selected := now.AddDate(0, 0, -2)
+	s := &appState{SelectedDay: float64(selected.Unix())}
+	for _, c := range []struct {
+		mode    string
+		minutes int
+		want    string
+	}{
+		{"tomorrow", 0, "2027-01-01 00:00"}, {"selected", 575, "2026-12-29 09:35"},
+		{"today", -1, "2027-01-01 00:00"}, {"context", -1, "2026-12-29 09:00"},
+	} {
+		s.DefaultDate, s.DefaultTime = c.mode, c.minutes
+		if got := s.newTaskDate(selected, now).Format("2006-01-02 15:04"); got != c.want {
+			t.Errorf("%s: got %s, want %s", c.mode, got, c.want)
+		}
+	}
+}
+
+func TestDeleteCanBeCancelledWithoutLosingDraft(t *testing.T) {
+	month := time.Date(2026, time.December, 1, 0, 0, 0, 0, time.Local)
+	s := &appState{Month: float64(month.Unix()), SelectedDay: float64(month.Unix()), ConfirmDelete: true,
+		Items: []task{{ID: "one", Title: "Read", Date: float64(month.Unix()), Category: "study"}}}
+	app := nsgotest.Start(t, Root, nsgotest.Host(testHost(t, s)), nsgotest.Size(390, 1100))
+	app.Press("id:task-one")
+	app.Clear("id:task-title")
+	app.Type("id:task-title", "Keep")
+	app.Submit("id:task-title")
+	app.ScrollIntoView("role:button 删除待办")
+	app.Press("role:button 删除待办")
+	app.Settle()
+	app.ScrollIntoView("role:button 保留")
+	app.Press("role:button 保留")
+	if len(s.Items) != 1 || app.Find("id:task-title").Text != "Keep" {
+		t.Fatal("cancelling deletion discarded the item or its draft")
+	}
+	app.ScrollIntoView("role:button 删除待办")
+	app.Press("role:button 删除待办")
+	app.ScrollIntoView("role:button 确认删除")
+	app.Press("role:button 确认删除")
+	app.Settle()
+	if len(s.Items) != 0 || app.Exists("id:task-one") {
+		t.Fatal("confirmed deletion did not remove the item")
+	}
+}
+
 func testHost(t *testing.T, state *appState) *core.Host {
 	t.Helper()
 	initial, err := json.Marshal(state)
@@ -491,6 +577,19 @@ func testHost(t *testing.T, state *appState) *core.Host {
 			state.ShowFestival = payload["value"].(bool)
 		case "save":
 			item := task{ID: payload["id"].(string), Title: payload["title"].(string), Note: payload["note"].(string), Date: payload["date"].(float64), Category: payload["category"].(string), Done: payload["done"].(bool), Reminder: payload["reminder"].(bool)}
+			item.SubscriptionIcon, _ = payload["subscriptionIcon"].(string)
+			if term, ok := payload["subscriptionTerm"].(map[string]any); ok {
+				item.SubscriptionTerm = &subscriptionTerm{Start: term["start"].(float64), Months: int(term["months"].(float64))}
+			}
+			item.ReminderLead = int(payload["reminderLead"].(float64))
+			if item.SubscriptionIcon != "" {
+				day := time.Unix(int64(item.Date), 0).In(time.Local)
+				state.SelectedDay = float64(time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.Local).Unix())
+				state.Month = float64(time.Date(day.Year(), day.Month(), 1, 0, 0, 0, 0, time.Local).Unix())
+			}
+			if item.ID == "" {
+				item.ID = "new"
+			}
 			found := false
 			for i := range state.Items {
 				if state.Items[i].ID == item.ID {
